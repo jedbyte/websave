@@ -535,16 +535,21 @@ app.post('/api/whop/webhook', express.raw({ type: 'application/json' }), async (
 });
 
 // Retrieve the Whop user that owns the configured API key (reserved id "me").
+// Returns 200 with ok:false on failure so the client shows a message instead of
+// surfacing a raw HTTP error in the console.
 app.get('/api/whop/me', async (_req, res) => {
   try {
     const user = await getCurrentWhopUser();
     if (!user?.id) {
-      return res.status(502).json({ ok: false, error: 'Whop did not return a user' });
+      return res.json({ ok: false, error: 'Whop did not return a user' });
     }
     res.json({ ok: true, id: user.id, username: user.username, name: user.name });
   } catch (err) {
     console.error('[whop] Retrieve me failed:', err.message);
-    res.status(err.status || 500).json({ ok: false, error: err.message || 'Failed to retrieve user' });
+    const message = err.status === 404
+      ? 'This server uses an Account API key, which cannot resolve /users/me. Enter your Whop User ID manually (user_...).'
+      : (err.message || 'Failed to retrieve user');
+    res.json({ ok: false, error: message });
   }
 });
 
