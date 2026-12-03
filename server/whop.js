@@ -25,7 +25,7 @@ function getWhopConfig() {
 function assertWhopConfigured() {
   const config = getWhopConfig();
   if (!config.apiKey || !config.accountId || !config.planId) {
-    throw new Error('Whop is not configured. Set WHOP_API_KEY, WHOP_ACCOUNT_ID, and WHOP_PLAN_ID in .env');
+    throw new Error('Whop is not configured. Set WHOP_API_KEY, WHOP_ACCOUNT_ID, and WHOP_PLAN_ID in the server environment (.env or Render env vars)');
   }
   return config;
 }
