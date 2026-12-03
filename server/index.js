@@ -586,8 +586,8 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-const port = Number(envManager.getTypedValues().PORT || 3001);
-const host = envManager.getTypedValues().HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
+const port = Number(process.env.PORT || envManager.getTypedValues().PORT || 3001);
+const host = process.env.HOST || (process.env.NODE_ENV === 'production' || process.env.RENDER ? '0.0.0.0' : envManager.getTypedValues().HOST || '127.0.0.1');
 const server = app.listen(port, host, () => {
   console.log(`[server] Running at http://${host}:${port}`);
   console.log(`[db] Storing data in ${db.currentDbPath}`);
