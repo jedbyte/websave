@@ -1,0 +1,1 @@
+export const NEW_TAB_EVENT = 'osm:newtab';

@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: websave-api
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server/index.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: 3001
+      - key: CORS_ORIGIN
+        value: https://www.websave.net,https://websave.net
+      - key: TRUST_PROXY
+        value: "true"
+      - key: API_TOKEN
+        sync: false
+      - key: WHOP_API_KEY
+        sync: false
+      - key: WHOP_ACCOUNT_ID
+        sync: false
+      - key: WHOP_PLAN_ID
+        sync: false
+      - key: WHOP_WEBHOOK_SECRET
+        sync: false

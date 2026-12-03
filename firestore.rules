@@ -1,0 +1,50 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Per-user workspace mirror, written on app open. Clients may only create or
+    // update their own document, and only with the expected shape. Reads are
+    // scoped to the owner; documents can never be deleted from a client.
+    match /websave_workspaces/{userId} {
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.format == 'websave-workspace-v1'
+        && request.resource.data.keys().hasOnly(
+             ['format', 'sessions', 'backups', 'profiles', 'settings', 'updatedAt']);
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow delete: if false;
+    }
+
+    match /websave_backups/{backupId} {
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid;
+      allow read, update: if request.auth != null
+        && request.auth.uid == resource.data.uid;
+      allow delete: if false;
+    }
+
+    match /websave_data/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Account records keyed by lowercase username. Written/read directly from
+    // the client (src/lib/userStore.js): signup, login verification, Whop
+    // linking, and subscription lookups. Passwords are stored as client-side
+    // SHA-256 hashes. Documents are never deleted from a client.
+    match /users/{username} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(
+           ['username', 'passwordHash', 'whopUserId', 'whopAccountId',
+            'subscriptionStatus', 'subscriptionPlanId',
+            'subscriptionCurrentPeriodEnd', 'createdAt', 'updatedAt',
+            'lastVerifiedAt'])
+        && request.resource.data.username == username
+        && request.resource.data.passwordHash is string
+        && request.resource.data.subscriptionStatus is string;
+      allow update: if request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(['whopUserId', 'whopAccountId', 'subscriptionStatus',
+                     'subscriptionPlanId', 'subscriptionCurrentPeriodEnd',
+                     'lastVerifiedAt', 'updatedAt']);
+      allow delete: if false;
+    }
+  }
+}
