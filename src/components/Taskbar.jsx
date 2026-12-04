@@ -20,7 +20,6 @@ export default function Taskbar({
   onOpenPalette,
   onStartTour,
   onLogout,
-  pinEnabled,
   isHidden
 }) {
   const { isDark, toggleTheme } = useTheme();
@@ -194,7 +193,7 @@ export default function Taskbar({
         {onLogout && (
           <Item
             icon={SignOut}
-            label={pinEnabled ? 'Lock & Log out' : 'Log out'}
+            label="Log out"
             dataTour="taskbar-logout"
             danger
             onClick={() => {

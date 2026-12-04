@@ -76,7 +76,7 @@ function normalizeView(view) {
   return VALID_VIEWS.has(view) ? view : 'dashboard';
 }
 
-export default function App({ pinEnabled = false, onUpdatePin, onLogout }) {
+export default function App({ onLogout }) {
   const toast = useToast();
   const { tint, setTint } = useSidebarTint();
   const taskbar = useTaskbarConfig();
@@ -582,8 +582,6 @@ export default function App({ pinEnabled = false, onUpdatePin, onLogout }) {
     content = (
       <SettingsView
         onReload={refresh}
-        pinEnabled={pinEnabled}
-        onUpdatePin={onUpdatePin}
         onLogout={onLogout}
         onShowToast={toast}
         tint={tint}
@@ -665,7 +663,6 @@ export default function App({ pinEnabled = false, onUpdatePin, onLogout }) {
         onOpenPalette={() => setPaletteOpen(true)}
         onStartTour={() => setTutorialOpen(true)}
         onLogout={onLogout}
-        pinEnabled={pinEnabled}
         isHidden={taskbar.isHidden}
       />
 

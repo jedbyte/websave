@@ -27,49 +27,49 @@ export function SubscriptionProvider({ children }) {
     }
   }, []);
 
-  // Best-effort re-verify against the server when we have a Whop user id.
-  // Silent: any failure leaves the cached subscription untouched.
+  // Re-verify the signed-in account's subscription from Firestore. The account
+  // (username/password) is the source of truth; payment status is written there
+  // by the Whop webhook. Silent: failures leave the cached value untouched.
+  const verify = useCallback(async () => {
+    const username = sessionStorage.getItem('ws_user');
+    if (!username) {
+      setSubscriptionState((prev) => (prev ? null : prev));
+      return;
+    }
+    try {
+      const { getUser, isSubscriptionActive } = await import('../lib/userStore');
+      const user = await getUser(username);
+      if (!user) return;
+      const isPro = isSubscriptionActive(user);
+      setSubscriptionState((prev) => {
+        if (
+          prev &&
+          prev.username === user.username &&
+          prev.isPro === isPro &&
+          prev.subscriptionStatus === user.subscriptionStatus &&
+          prev.subscriptionCurrentPeriodEnd === user.subscriptionCurrentPeriodEnd
+        ) {
+          return prev;
+        }
+        const next = { ...user, isPro };
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    } catch {
+      // Offline or server unavailable — keep cached value.
+    }
+  }, []);
+
   useEffect(() => {
-    const whopUserId = subscription?.whopUserId;
-    if (!whopUserId) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/whop/subscription/${encodeURIComponent(whopUserId)}`);
-        if (!res.ok) return;
-        const data = await res.json();
-        if (cancelled || !data?.ok) return;
-        const isPro = Boolean(data.hasActiveSubscription);
-        setSubscriptionState((prev) => {
-          if (!prev) return prev;
-          if (prev.isPro === isPro && prev.subscriptionStatus === (isPro ? 'active' : 'free')) {
-            return prev;
-          }
-          const next = {
-            ...prev,
-            isPro,
-            subscriptionStatus: isPro ? 'active' : 'free',
-            subscriptionPlanId: data.planId ?? prev.subscriptionPlanId ?? null,
-            subscriptionCurrentPeriodEnd:
-              data.currentPeriodEnd ?? prev.subscriptionCurrentPeriodEnd ?? null
-          };
-          try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-          } catch {
-            // ignore
-          }
-          return next;
-        });
-      } catch {
-        // Offline or server unavailable — keep cached value.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // Only re-verify when the whop user id changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subscription?.whopUserId]);
+    verify();
+    const onAuth = () => verify();
+    window.addEventListener('websave:auth', onAuth);
+    return () => window.removeEventListener('websave:auth', onAuth);
+  }, [verify]);
 
   const isPro = useMemo(() => hasProAccess(subscription), [subscription]);
 

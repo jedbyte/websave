@@ -4,15 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import cors from 'cors';
+import admin from 'firebase-admin';
 import { EnvManager } from './envManager.js';
 import { LocalDatabase } from './database.js';
 import {
-  mintAccountScopedUserToken,
-  createPaymentFromConfirmationToken,
   verifyWebhookSignature,
   assertWhopConfigured,
-  getWhopMembershipsByUserId,
-  getCurrentWhopUser
+  getWhopMembershipsByUserId
 } from './whop.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -21,6 +19,28 @@ const rootDir = path.resolve(__dirname, '..');
 
 const envManager = new EnvManager(rootDir);
 const db = new LocalDatabase(rootDir, envManager.getTypedValues().DB_PATH);
+
+// Lazily initialize the Firebase Admin SDK (free tier) so the Whop webhook can
+// write subscription state to Firestore. Credentials come from the
+// FIREBASE_SERVICE_ACCOUNT_JSON env var (raw JSON or base64-encoded JSON).
+let adminDb = null;
+function getAdminDb() {
+  if (adminDb) return adminDb;
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (!raw) throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is not set');
+  let json = raw;
+  try {
+    json = Buffer.from(raw, 'base64').toString('utf8');
+  } catch {
+    // Not base64 — use as-is.
+  }
+  const serviceAccount = JSON.parse(json);
+  if (!admin.apps.length) {
+    admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
+  }
+  adminDb = admin.firestore();
+  return adminDb;
+}
 
 const app = express();
 
@@ -434,41 +454,6 @@ app.post('/api/capture/ack', (req, res) => {
 });
 
 // --- Whop Payments API ---
-// Mint a short-lived account-scoped user token for Whop Elements
-app.post('/api/whop/token', async (req, res) => {
-  try {
-    const { whopUserId } = req.body || {};
-    if (!whopUserId || typeof whopUserId !== 'string') {
-      return res.status(400).json({ ok: false, error: 'Missing whopUserId' });
-    }
-    if (!whopUserId.startsWith('user_')) {
-      return res.status(400).json({ ok: false, error: 'Invalid whopUserId format' });
-    }
-    const userToken = await mintAccountScopedUserToken(whopUserId);
-    res.json({ ok: true, userToken });
-  } catch (err) {
-    console.error('[whop] Token minting failed:', err.message);
-    const status = err.status || 500;
-    res.status(status).json({ ok: false, error: err.message || 'Failed to mint user token' });
-  }
-});
-
-// Create a payment from a Whop Elements confirmation token
-app.post('/api/whop/payment', async (req, res) => {
-  try {
-    const { confirmationToken } = req.body || {};
-    if (!confirmationToken || typeof confirmationToken !== 'string') {
-      return res.status(400).json({ ok: false, error: 'Missing confirmationToken' });
-    }
-    const payment = await createPaymentFromConfirmationToken(confirmationToken);
-    res.json({ ok: true, payment });
-  } catch (err) {
-    console.error('[whop] Payment creation failed:', err.message);
-    const status = err.status || 500;
-    res.status(status).json({ ok: false, error: err.message || 'Failed to create payment' });
-  }
-});
-
 // Whop webhook endpoint for payment.succeeded and other events
 app.post('/api/whop/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
   try {
@@ -509,10 +494,20 @@ app.post('/api/whop/webhook', express.raw({ type: 'application/json' }), async (
 
     if (event.type === 'payment.succeeded') {
       const payment = event.data?.payment;
-      if (payment) {
-        console.log('[whop] Payment succeeded:', payment.id, 'for plan:', payment.plan_id);
-        // TODO: Grant access/fulfillment based on payment.plan_id and payment.metadata
-        // The payment.metadata can contain custom data like user_id, profile_id, etc.
+      const username = payment?.metadata?.username;
+      if (payment && username) {
+        const periodEnd = payment.current_period_end || payment.paid_at || null;
+        await getAdminDb().collection('users').doc(String(username).toLowerCase()).set({
+          subscriptionStatus: 'active',
+          subscriptionPlanId: payment.plan_id || null,
+          subscriptionCurrentPeriodEnd: periodEnd,
+          whopPaymentId: payment.id || null,
+          lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+        console.log('[whop] Activated Pro for', username, 'payment', payment.id);
+      } else {
+        console.warn('[whop] payment.succeeded without metadata.username; cannot map to account');
       }
     } else if (event.type === 'payment.failed') {
       const payment = event.data?.payment;
@@ -531,25 +526,6 @@ app.post('/api/whop/webhook', express.raw({ type: 'application/json' }), async (
   } catch (err) {
     console.error('[whop] Webhook handling failed:', err.message);
     res.status(500).json({ ok: false, error: 'Webhook processing failed' });
-  }
-});
-
-// Retrieve the Whop user that owns the configured API key (reserved id "me").
-// Returns 200 with ok:false on failure so the client shows a message instead of
-// surfacing a raw HTTP error in the console.
-app.get('/api/whop/me', async (_req, res) => {
-  try {
-    const user = await getCurrentWhopUser();
-    if (!user?.id) {
-      return res.json({ ok: false, error: 'Whop did not return a user' });
-    }
-    res.json({ ok: true, id: user.id, username: user.username, name: user.name });
-  } catch (err) {
-    console.error('[whop] Retrieve me failed:', err.message);
-    const message = err.status === 404
-      ? 'This server uses an Account API key, which cannot resolve /users/me. Enter your Whop User ID manually (user_...).'
-      : (err.message || 'Failed to retrieve user');
-    res.json({ ok: false, error: message });
   }
 });
 

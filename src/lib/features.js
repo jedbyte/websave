@@ -19,8 +19,7 @@ export const TIERS = {
       { text: 'Search, filters, and command palette', included: true },
       { text: 'Daily links history', included: true },
       { text: 'Cookies & groups management', included: true },
-      { text: 'Password storage (local)', included: true },
-      { text: 'Session pin lock', included: true }
+      { text: 'Password storage (local)', included: true }
     ]
   },
   PRO: {

@@ -20,15 +20,6 @@ import {
 
 export default function SettingsView({
   onReload,
-  pinEnabled = (() => {
-    try {
-      return Boolean(JSON.parse(localStorage.getItem('osm_pin_config') || '{}').enabled);
-    } catch {
-      return false;
-    }
-  })(),
-  onUpdatePin = (enabled, code) =>
-    localStorage.setItem('osm_pin_config', JSON.stringify({ enabled, code })),
   onLogout,
   onShowToast,
   onClearAll,
@@ -43,7 +34,6 @@ export default function SettingsView({
   const { theme, setTheme } = useTheme();
   const { isPro } = useSubscription();
   const [scheduled, setScheduled] = useState(readScheduledBackupConfig);
-  const [newPin, setNewPin] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [autoSaving, setAutoSaving] = useState(false);
   const [autoPrefs, setAutoPrefs] = useState(() => {
@@ -59,27 +49,6 @@ export default function SettingsView({
 
   const notify = (type, text) => {
     if (onShowToast) onShowToast(type, text);
-  };
-
-  const [savingPin, setSavingPin] = useState(false);
-
-  const handleSetPin = async (e) => {
-    e.preventDefault();
-    const trimmed = newPin.trim();
-    if (trimmed.length < 4) {
-      notify('error', 'PIN or password must be at least 4 characters.');
-      return;
-    }
-    setSavingPin(true);
-    try {
-      await onUpdatePin(true, trimmed);
-      setNewPin('');
-      notify('success', 'Account lock PIN/password enabled.');
-    } catch (error) {
-      notify('error', error?.message || 'Could not securely save the PIN.');
-    } finally {
-      setSavingPin(false);
-    }
   };
 
   const handleClearAll = async () => {
@@ -373,50 +342,6 @@ export default function SettingsView({
           </div>
         </Card>
       </ProGate>
-
-      {/* PIN / Password Lock */}
-      {env.ENABLE_PIN_LOCK && (
-        <Card className="p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Lock className="w-5 h-5 text-gray-700" />
-              <h3 className="text-base font-semibold text-gray-900 dark:text-white">Account lock (PIN / Password)</h3>
-            </div>
-            <span
-              className={`text-xs px-2.5 py-1 rounded-full border font-medium ${
-                pinEnabled
-                  ? 'bg-success-50 text-success-700 border-success-200'
-                  : 'bg-gray-100 text-gray-600 border-gray-200'
-              }`}
-            >
-              {pinEnabled ? 'Locked on sign-out' : 'Unlocked'}
-            </span>
-          </div>
-
-          <p className="text-sm text-gray-600">
-            Set a PIN or password (at least 4 characters) to lock your account. Signing out returns
-            to the landing page, and your PIN will be required to sign back in.
-          </p>
-
-          <form onSubmit={handleSetPin} className="flex flex-wrap items-center gap-3">
-            <Input
-              type="password"
-              maxLength={32}
-              value={newPin}
-              onChange={(e) => setNewPin(e.target.value)}
-              placeholder="PIN or password (4+ chars)"
-              className="w-56"
-            />
-            <Button type="submit" disabled={savingPin}>{savingPin ? 'Saving…' : pinEnabled ? 'Update PIN' : 'Set PIN & Lock'}</Button>
-            {pinEnabled && onLogout && (
-              <Button type="button" variant="secondary" onClick={onLogout}>
-                <SignOut className="w-4 h-4" />
-                Lock &amp; Log out
-              </Button>
-            )}
-          </form>
-        </Card>
-      )}
 
       {/* Data & Privacy */}
       <Card className="p-5 space-y-3">
