@@ -69,3 +69,45 @@ Remove the PIN system entirely. Auth becomes a username + password Firestore acc
 
 ## Deploy
 - `vercel --prod` (frontend) + push to GitHub (Render auto-redeploy) + set `FIREBASE_SERVICE_ACCOUNT_JSON` on Render. `npm run firebase:deploy-rules` only if rules change.
+
+---
+
+# Addendum — Temporary sandbox mode (env-driven toggle)
+
+## Goal
+Run the whole payment flow against Whop **sandbox** (no real money) for testing, switchable via a single env var, then switch back to production without losing prod creds.
+
+## Design: one toggle, separate creds
+- Add `WHOP_MODE` (`prod` default | `sandbox`).
+- Keep prod creds in existing `WHOP_*`; add parallel `WHOP_SANDBOX_*` vars.
+- Derive API base, checkout host, account/plan ids, and webhook secret from `WHOP_MODE`.
+- Client gets the checkout host from `/api/whop/config` at runtime (no rebuild to switch).
+
+## Ordered tasks
+1. `server/whop.js`
+   - Replace constant `WHOP_API_BASE` with a function of mode:
+     `sandbox → https://sandbox-api.whop.com/api/v1`, else `https://api.whop.com/api/v1`.
+   - Make `getWhopConfig()` mode-aware: when `WHOP_MODE==='sandbox'`, read `WHOP_SANDBOX_API_KEY/ACCOUNT_ID/PLAN_ID/WEBHOOK_SECRET`; else existing `WHOP_*`. Return `isSandbox` and `checkoutHost` (`https://sandbox.whop.com` | `https://whop.com`).
+   - `whopFetch` builds URL from the mode base.
+2. `server/index.js` `/api/whop/config`: return `{ ok, accountId, planId, checkoutHost, sandbox }` using the mode-aware config.
+3. `src/components/BillingView.jsx`: read `checkoutHost` from `/api/whop/config` (fallback `https://whop.com`) and build `${checkoutHost}/checkout/${planId}?metadata[username]=...` (replaces the hardcoded sandbox host).
+4. `render.yaml`: add `WHOP_MODE` (default `prod`) and `WHOP_SANDBOX_API_KEY/ACCOUNT_ID/PLAN_ID/WEBHOOK_SECRET` (`sync:false`).
+
+## How to get sandbox credentials (user steps)
+1. Open https://sandbox.whop.com/dashboard/developer → create/choose an app → copy the **sandbox API key** and **account id** (`biz_...`).
+2. Create a sandbox product/plan → copy the **sandbox plan id** (`plan_...`).
+3. In the sandbox app, add a webhook pointing to `https://websave-api.onrender.com/api/whop/webhook` → copy the **sandbox webhook secret**.
+4. Set on Render (websave-api → Environment): `WHOP_MODE=sandbox`, `WHOP_SANDBOX_API_KEY`, `WHOP_SANDBOX_ACCOUNT_ID`, `WHOP_SANDBOX_PLAN_ID`, `WHOP_SANDBOX_WEBHOOK_SECRET`. Save → Render restarts.
+5. Test the full flow (signup → subscribe → sandbox pay → webhook → Pro).
+6. Switch back: set `WHOP_MODE=prod` (prod `WHOP_*` untouched) → Render restarts.
+
+## Notes / risks
+- Exact Render env CLI syntax is permission-blocked here; use the Render dashboard or confirm `render services env` syntax.
+- Sandbox plan id differs from prod; the toggle handles it.
+- Webhook must be registered in the sandbox dashboard for the sandbox secret to validate.
+- Render env changes restart the service (brief cold start).
+
+## Validation
+- `/api/whop/config` shows `sandbox:true` and `checkoutHost:https://sandbox.whop.com` in sandbox mode.
+- Sandbox payment completes without real charge; webhook 200; Firestore user doc becomes active; app shows Pro.
+- Toggle back to `prod` → config shows prod host and prod plan id.

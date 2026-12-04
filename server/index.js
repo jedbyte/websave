@@ -10,7 +10,8 @@ import { LocalDatabase } from './database.js';
 import {
   verifyWebhookSignature,
   assertWhopConfigured,
-  getWhopMembershipsByUserId
+  getWhopMembershipsByUserId,
+  getWhopConfig
 } from './whop.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -457,9 +458,14 @@ app.post('/api/capture/ack', (req, res) => {
 // Public Whop identifiers for the frontend (safe to expose: account/plan ids).
 app.get('/api/whop/config', (_req, res) => {
   try {
-    const accountId = process.env.WHOP_ACCOUNT_ID || envManager.getTypedValues().WHOP_ACCOUNT_ID || null;
-    const planId = process.env.WHOP_PLAN_ID || envManager.getTypedValues().WHOP_PLAN_ID || null;
-    res.json({ ok: true, accountId, planId });
+    const cfg = getWhopConfig();
+    res.json({
+      ok: true,
+      accountId: cfg.accountId || null,
+      planId: cfg.planId || null,
+      checkoutHost: cfg.checkoutHost,
+      sandbox: cfg.isSandbox
+    });
   } catch (err) {
     res.json({ ok: false, error: err.message });
   }

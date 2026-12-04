@@ -27,5 +27,15 @@ services:
         sync: false
       - key: WHOP_WEBHOOK_SECRET
         sync: false
+      - key: WHOP_MODE
+        value: prod
+      - key: WHOP_SANDBOX_API_KEY
+        sync: false
+      - key: WHOP_SANDBOX_ACCOUNT_ID
+        sync: false
+      - key: WHOP_SANDBOX_PLAN_ID
+        sync: false
+      - key: WHOP_SANDBOX_WEBHOOK_SECRET
+        sync: false
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false

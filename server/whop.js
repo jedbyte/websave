@@ -9,12 +9,30 @@ const rootDir = path.resolve(__dirname, '..');
 
 const envManager = new EnvManager(rootDir);
 
-const WHOP_API_BASE = 'https://api.whop.com/api/v1';
+const WHOP_API_BASE_PROD = 'https://api.whop.com/api/v1';
+const WHOP_API_BASE_SANDBOX = 'https://sandbox-api.whop.com/api/v1';
+const WHOP_CHECKOUT_HOST_PROD = 'https://whop.com';
+const WHOP_CHECKOUT_HOST_SANDBOX = 'https://sandbox.whop.com';
 const WHOP_API_VERSION_DATE = '2026-12-01';
 
 function getWhopConfig() {
   const { values } = envManager.getPayload();
+  const isSandbox = String(process.env.WHOP_MODE || 'prod').toLowerCase() === 'sandbox';
+  if (isSandbox) {
+    return {
+      isSandbox,
+      baseUrl: WHOP_API_BASE_SANDBOX,
+      checkoutHost: WHOP_CHECKOUT_HOST_SANDBOX,
+      apiKey: process.env.WHOP_SANDBOX_API_KEY,
+      accountId: process.env.WHOP_SANDBOX_ACCOUNT_ID,
+      planId: process.env.WHOP_SANDBOX_PLAN_ID,
+      webhookSecret: process.env.WHOP_SANDBOX_WEBHOOK_SECRET
+    };
+  }
   return {
+    isSandbox,
+    baseUrl: WHOP_API_BASE_PROD,
+    checkoutHost: WHOP_CHECKOUT_HOST_PROD,
     apiKey: values.WHOP_API_KEY || process.env.WHOP_API_KEY,
     accountId: values.WHOP_ACCOUNT_ID || process.env.WHOP_ACCOUNT_ID,
     planId: values.WHOP_PLAN_ID || process.env.WHOP_PLAN_ID,
@@ -32,7 +50,7 @@ function assertWhopConfigured() {
 
 async function whopFetch(path, options = {}) {
   const config = assertWhopConfigured();
-  const url = `${WHOP_API_BASE}${path}`;
+  const url = `${config.baseUrl}${path}`;
 
   const response = await fetch(url, {
     ...options,

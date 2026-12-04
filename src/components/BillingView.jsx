@@ -20,6 +20,7 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState('');
   const [planId, setPlanId] = useState(import.meta.env.VITE_WHOP_PLAN_ID || '');
+  const [checkoutHost, setCheckoutHost] = useState('https://whop.com');
   const pollRef = useRef(null);
   const attemptsRef = useRef(0);
 
@@ -35,7 +36,10 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
       try {
         const res = await fetch('/api/whop/config');
         const data = await res.json();
-        if (!cancelled && data?.ok && data.planId) setPlanId(data.planId);
+        if (!cancelled && data?.ok) {
+          if (data.planId) setPlanId(data.planId);
+          if (data.checkoutHost) setCheckoutHost(data.checkoutHost);
+        }
       } catch {
         // Keep the build-time value.
       }
@@ -67,7 +71,7 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
       return;
     }
 
-    const url = `https://sandbox.whop.com/checkout/${planId}?metadata[username]=${encodeURIComponent(username)}`;
+    const url = `${checkoutHost}/checkout/${planId}?metadata[username]=${encodeURIComponent(username)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
     setWaiting(true);
     attemptsRef.current = 0;
@@ -93,7 +97,7 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
         // Ignore transient errors while polling.
       }
     }, POLL_INTERVAL_MS);
-  }, [username, planId, notify, onSubscriptionChange, stopPolling]);
+  }, [username, planId, checkoutHost, notify, onSubscriptionChange, stopPolling]);
 
   const handleDisconnect = useCallback(async () => {
     if (!window.confirm('Disconnect your Whop subscription? You will lose Pro access.')) return;
