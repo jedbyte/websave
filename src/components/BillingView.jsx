@@ -67,7 +67,7 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
       return;
     }
 
-    const url = `https://whop.com/checkout/${planId}?metadata[username]=${encodeURIComponent(username)}`;
+    const url = `https://sandbox.whop.com/checkout/${planId}?metadata[username]=${encodeURIComponent(username)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
     setWaiting(true);
     attemptsRef.current = 0;
