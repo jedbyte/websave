@@ -19,12 +19,29 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
   const [loading, setLoading] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState('');
+  const [planId, setPlanId] = useState(import.meta.env.VITE_WHOP_PLAN_ID || '');
   const pollRef = useRef(null);
   const attemptsRef = useRef(0);
 
   const username = sessionStorage.getItem('ws_user');
-  const planId = import.meta.env.VITE_WHOP_PLAN_ID || '';
   const isPro = hasProAccess(subscription);
+
+  // Prefer the server-provided plan id (set on Render); fall back to the
+  // build-time VITE_ value. This avoids empty config when Vercel env vars are
+  // set after the last build.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/whop/config');
+        const data = await res.json();
+        if (!cancelled && data?.ok && data.planId) setPlanId(data.planId);
+      } catch {
+        // Keep the build-time value.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   const notify = (type, text) => {
     if (onShowToast) onShowToast(type, text);

@@ -454,6 +454,17 @@ app.post('/api/capture/ack', (req, res) => {
 });
 
 // --- Whop Payments API ---
+// Public Whop identifiers for the frontend (safe to expose: account/plan ids).
+app.get('/api/whop/config', (_req, res) => {
+  try {
+    const accountId = process.env.WHOP_ACCOUNT_ID || envManager.getTypedValues().WHOP_ACCOUNT_ID || null;
+    const planId = process.env.WHOP_PLAN_ID || envManager.getTypedValues().WHOP_PLAN_ID || null;
+    res.json({ ok: true, accountId, planId });
+  } catch (err) {
+    res.json({ ok: false, error: err.message });
+  }
+});
+
 // Whop webhook endpoint for payment.succeeded and other events
 app.post('/api/whop/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
   try {
