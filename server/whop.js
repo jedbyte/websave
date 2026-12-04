@@ -17,16 +17,16 @@ const WHOP_API_VERSION_DATE = '2026-12-01';
 
 function getWhopConfig() {
   const { values } = envManager.getPayload();
-  const isSandbox = String(process.env.WHOP_MODE || 'prod').toLowerCase() === 'sandbox';
+  const isSandbox = /^(true|1|yes)$/i.test(String(process.env.SANDBOX || 'false'));
   if (isSandbox) {
     return {
       isSandbox,
       baseUrl: WHOP_API_BASE_SANDBOX,
       checkoutHost: WHOP_CHECKOUT_HOST_SANDBOX,
-      apiKey: process.env.WHOP_SANDBOX_API_KEY,
-      accountId: process.env.WHOP_SANDBOX_ACCOUNT_ID,
-      planId: process.env.WHOP_SANDBOX_PLAN_ID,
-      webhookSecret: process.env.WHOP_SANDBOX_WEBHOOK_SECRET
+      apiKey: process.env.WHOP_SANDBOX_API_KEY || values.WHOP_API_KEY || process.env.WHOP_API_KEY,
+      accountId: process.env.WHOP_SANDBOX_ACCOUNT_ID || values.WHOP_ACCOUNT_ID || process.env.WHOP_ACCOUNT_ID,
+      planId: process.env.WHOP_SANDBOX_PLAN_ID || values.WHOP_PLAN_ID || process.env.WHOP_PLAN_ID,
+      webhookSecret: process.env.WHOP_SANDBOX_WEBHOOK_SECRET || values.WHOP_WEBHOOK_SECRET || process.env.WHOP_WEBHOOK_SECRET
     };
   }
   return {
