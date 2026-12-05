@@ -99,6 +99,32 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
     }, POLL_INTERVAL_MS);
   }, [username, planId, checkoutHost, notify, onSubscriptionChange, stopPolling]);
 
+  const verifyNow = useCallback(async () => {
+    if (!username) return;
+    setLoading(true);
+    setError('');
+    try {
+      const res = await fetch(`/api/whop/verify/${encodeURIComponent(username)}`);
+      const data = await res.json();
+      if (data?.ok && data.active) {
+        stopPolling();
+        setWaiting(false);
+        const { getUser } = await import('../lib/userStore');
+        const user = await getUser(username);
+        onSubscriptionChange?.({ ...(user || {}), isPro: true });
+        notify('success', 'Payment confirmed — WebSave Pro is active!');
+      } else if (data?.ok && !data.active) {
+        setError('No completed payment found yet. Finish checkout, then verify again.');
+      } else {
+        setError(data?.error || 'Verification failed');
+      }
+    } catch (err) {
+      setError(err?.message || 'Verification failed');
+    } finally {
+      setLoading(false);
+    }
+  }, [username, notify, onSubscriptionChange, stopPolling]);
+
   const handleDisconnect = useCallback(async () => {
     if (!window.confirm('Disconnect your Whop subscription? You will lose Pro access.')) return;
     setLoading(true);
@@ -216,6 +242,16 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
             You&apos;ll be redirected to Whop to pay. Your subscription is linked to your account
             automatically.
           </p>
+          {waiting && (
+            <Button
+              variant="secondary"
+              className="w-full mt-2"
+              onClick={verifyNow}
+              disabled={loading}
+            >
+              {loading ? 'Verifying…' : 'Verify payment now'}
+            </Button>
+          )}
         </div>
       </Card>
     </>

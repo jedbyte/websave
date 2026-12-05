@@ -114,6 +114,12 @@ export async function getWhopMembershipsByUserId(whopUserId) {
   return data.memberships || [];
 }
 
+// List the account's payments (used as a webhook-independent verification path).
+export async function listWhopPayments() {
+  const data = await whopFetch('/payments');
+  return data.payments || data.data || [];
+}
+
 // Retrieve the user that owns the configured API key (reserved id "me"),
 // with account-specific profile overrides for the configured account.
 export async function getCurrentWhopUser() {

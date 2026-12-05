@@ -11,7 +11,8 @@ import {
   verifyWebhookSignature,
   assertWhopConfigured,
   getWhopMembershipsByUserId,
-  getWhopConfig
+  getWhopConfig,
+  listWhopPayments
 } from './whop.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -41,6 +42,18 @@ function getAdminDb() {
   }
   adminDb = admin.firestore();
   return adminDb;
+}
+
+async function activateUserFromPayment(username, payment) {
+  const periodEnd = payment.current_period_end || payment.paid_at || null;
+  await getAdminDb().collection('users').doc(String(username).toLowerCase()).set({
+    subscriptionStatus: 'active',
+    subscriptionPlanId: payment.plan_id || null,
+    subscriptionCurrentPeriodEnd: periodEnd,
+    whopPaymentId: payment.id || null,
+    lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+  }, { merge: true });
 }
 
 const app = express();
@@ -471,6 +484,24 @@ app.get('/api/whop/config', (_req, res) => {
   }
 });
 
+// Webhook-independent verification: confirm a payment by username via the Whop API.
+app.get('/api/whop/verify/:username', async (req, res) => {
+  try {
+    const username = String(req.params.username || '').toLowerCase();
+    if (!username) return res.status(400).json({ ok: false, error: 'Missing username' });
+    const payments = await listWhopPayments();
+    const match = payments.find((p) =>
+      String(p?.metadata?.username || '').toLowerCase() === username &&
+      ['succeeded', 'paid', 'completed'].includes(String(p?.status || '').toLowerCase())
+    );
+    if (!match) return res.json({ ok: true, active: false });
+    await activateUserFromPayment(username, match);
+    res.json({ ok: true, active: true });
+  } catch (err) {
+    res.json({ ok: false, error: err.message });
+  }
+});
+
 // Whop webhook endpoint for payment.succeeded and other events
 app.post('/api/whop/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
   try {
@@ -513,15 +544,7 @@ app.post('/api/whop/webhook', express.raw({ type: 'application/json' }), async (
       const payment = event.data?.payment;
       const username = payment?.metadata?.username;
       if (payment && username) {
-        const periodEnd = payment.current_period_end || payment.paid_at || null;
-        await getAdminDb().collection('users').doc(String(username).toLowerCase()).set({
-          subscriptionStatus: 'active',
-          subscriptionPlanId: payment.plan_id || null,
-          subscriptionCurrentPeriodEnd: periodEnd,
-          whopPaymentId: payment.id || null,
-          lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
-          updatedAt: admin.firestore.FieldValue.serverTimestamp()
-        }, { merge: true });
+        await activateUserFromPayment(username, payment);
         console.log('[whop] Activated Pro for', username, 'payment', payment.id);
       } else {
         console.warn('[whop] payment.succeeded without metadata.username; cannot map to account');
