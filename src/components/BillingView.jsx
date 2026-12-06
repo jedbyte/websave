@@ -60,18 +60,33 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
 
   useEffect(() => stopPolling, [stopPolling]);
 
-  const startCheckout = useCallback(() => {
+  const startCheckout = useCallback(async () => {
     setError('');
     if (!username) {
       setError('You must be signed in to subscribe.');
       return;
     }
-    if (!planId) {
+
+    let effectivePlanId = planId;
+    let effectiveHost = checkoutHost;
+    if (!effectivePlanId) {
+      try {
+        const res = await fetch('/api/whop/config');
+        const data = await res.json();
+        if (data?.ok) {
+          if (data.planId) { effectivePlanId = data.planId; setPlanId(data.planId); }
+          if (data.checkoutHost) { effectiveHost = data.checkoutHost; setCheckoutHost(data.checkoutHost); }
+        }
+      } catch {
+        // Ignore; handled below.
+      }
+    }
+    if (!effectivePlanId) {
       setError('Billing is not configured yet (missing plan id).');
       return;
     }
 
-    const url = `${checkoutHost}/checkout/${planId}?metadata[username]=${encodeURIComponent(username)}`;
+    const url = `${effectiveHost}/checkout/${effectivePlanId}?metadata[username]=${encodeURIComponent(username)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
     setWaiting(true);
     attemptsRef.current = 0;
