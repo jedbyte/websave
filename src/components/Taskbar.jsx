@@ -7,6 +7,8 @@ import {
   Plus,
   MagnifyingGlass,
   Sun,
+  List,
+  X
 } from '@phosphor-icons/react';
 import { useTheme } from '../context/ThemeContext';
 import BrandLogo from './BrandLogo';
@@ -27,6 +29,7 @@ export default function Taskbar({
   const trackRef = useRef(null);
   const dragRef = useRef(null);
   const [scroll, setScroll] = useState({ show: false, trackW: 0, thumbW: 0, thumbX: 0 });
+  const [hamburgerOpen, setHamburgerOpen] = useState(false);
 
   const measure = useCallback(() => {
     const el = pillRef.current;
@@ -93,8 +96,8 @@ export default function Taskbar({
 
   const selectNav = (id) => {
     setActive(id);
+    setHamburgerOpen(false);
   };
-
 
   const Item = ({ icon: Icon, label, onClick, isActive, badge, danger, dataTour }) => (
     <button
@@ -118,6 +121,30 @@ export default function Taskbar({
     ? Math.round((scroll.thumbX / (scroll.trackW - scroll.thumbW)) * 100)
     : 0;
 
+  // Items that always show on mobile
+  const alwaysVisibleItems = [
+    { id: 'search', Icon: MagnifyingGlass, label: 'Search', dataTour: 'taskbar-search', onClick: () => onOpenPalette?.() },
+    { id: 'spaces', Icon: FolderOpen, label: 'Spaces', dataTour: 'taskbar-spaces', isActive: active === 'spaces', onClick: () => setActive('spaces') },
+    { id: 'theme', Icon: isDark ? Sun : Moon, label: isDark ? 'Light mode' : 'Dark mode', dataTour: 'taskbar-theme', onClick: toggleTheme }
+  ];
+
+  // Items that go in hamburger on mobile
+  const hamburgerItems = [
+    { id: 'newCollection', Icon: Plus, label: 'New collection', dataTour: 'taskbar-new-collection', onClick: () => { onNewCollection?.(); setHamburgerOpen(false); }, show: show('newCollection') },
+    { id: 'tour', Icon: Question, label: 'Quick tour', dataTour: 'taskbar-tour', onClick: () => { onStartTour?.(); setHamburgerOpen(false); }, show: show('tour') },
+    ...nav.map(([id, label, Icon]) => ({
+      id,
+      Icon,
+      label,
+      dataTour: `nav-${id}`,
+      isActive: active === id,
+      badge: counts?.[id],
+      onClick: () => selectNav(id),
+      show: show(id)
+    })),
+    { id: 'logout', Icon: SignOut, label: 'Log out', dataTour: 'taskbar-logout', danger: true, onClick: () => { onLogout?.(); setHamburgerOpen(false); }, show: !!onLogout }
+  ].filter(item => item.show);
+
   return (
     <>
       <div className="taskbar-base">
@@ -126,33 +153,43 @@ export default function Taskbar({
       <div className="taskbar">
 
       <div className="taskbar-pill" id="taskbar-pill" ref={pillRef} onScroll={measure}>
-        {show('search') && (
-          <Item
-            icon={MagnifyingGlass}
-            label="Search"
-            dataTour="taskbar-search"
-            onClick={() => {
-              onOpenPalette?.();
-            }}
-          />
-        )}
+        {/* Always visible items on all screen sizes */}
+        {alwaysVisibleItems.map((item) => (
+          item.show !== false && (
+            <Item
+              key={item.id}
+              icon={item.Icon}
+              label={item.label}
+              dataTour={item.dataTour}
+              isActive={item.isActive}
+              badge={item.badge}
+              danger={item.danger}
+              onClick={item.onClick}
+            />
+          )
+        ))}
+
+        {/* Hamburger button (mobile only) */}
+        <button
+          type="button"
+          className="taskbar-hamburger"
+          onClick={() => setHamburgerOpen(!hamburgerOpen)}
+          aria-label={hamburgerOpen ? 'Close menu' : 'Open menu'}
+          aria-expanded={hamburgerOpen}
+        >
+          {hamburgerOpen ? <X className="w-[18px] h-[18px]" /> : <List className="w-[18px] h-[18px]" />}
+        </button>
+
+        <span className="taskbar-divider" aria-hidden="true" />
+
+        {/* Desktop-only items (hidden on mobile via CSS) */}
         {show('newCollection') && (
           <Item
             icon={Plus}
             label="New collection"
             dataTour="taskbar-new-collection"
-            onClick={() => {
-              onNewCollection?.();
-            }}
-          />
-        )}
-        {show('spaces') && (
-          <Item
-            icon={FolderOpen}
-            label="Spaces"
-            dataTour="taskbar-spaces"
-            isActive={active === 'spaces'}
-            onClick={() => setActive('spaces')}
+            className="hamburger-item"
+            onClick={() => onNewCollection?.()}
           />
         )}
         {show('tour') && (
@@ -160,21 +197,10 @@ export default function Taskbar({
             icon={Question}
             label="Quick tour"
             dataTour="taskbar-tour"
-            onClick={() => {
-              onStartTour?.();
-            }}
+            className="hamburger-item"
+            onClick={() => onStartTour?.()}
           />
         )}
-        {show('theme') && (
-          <Item
-            icon={isDark ? Sun : Moon}
-            label={isDark ? 'Light mode' : 'Dark mode'}
-            dataTour="taskbar-theme"
-            onClick={toggleTheme}
-          />
-        )}
-
-        <span className="taskbar-divider" aria-hidden="true" />
 
         {nav.map(([id, label, Icon]) => (
           <Item
@@ -184,6 +210,7 @@ export default function Taskbar({
             dataTour={`nav-${id}`}
             isActive={active === id}
             badge={counts?.[id]}
+            className="hamburger-item"
             onClick={() => selectNav(id)}
           />
         ))}
@@ -196,9 +223,8 @@ export default function Taskbar({
             label="Log out"
             dataTour="taskbar-logout"
             danger
-            onClick={() => {
-              onLogout();
-            }}
+            className="hamburger-item"
+            onClick={() => onLogout()}
           />
         )}
       </div>
@@ -226,6 +252,26 @@ export default function Taskbar({
           />
         </div>
       )}
+
+      {/* Hamburger popover (mobile only) */}
+      {hamburgerOpen && (
+        <div className="taskbar-popover" role="menu">
+          {hamburgerItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="menuitem"
+              onClick={item.onClick}
+              className={`taskbar-popover-item${item.isActive ? ' active' : ''}${item.danger ? ' danger' : ''}`}
+            >
+              <item.Icon className="w-[18px] h-[18px] shrink-0" />
+              <span>{item.label}</span>
+              {item.badge && <span className="taskbar-badge">{item.badge}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+
       </div>
     </>
   );

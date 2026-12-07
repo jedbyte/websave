@@ -50,8 +50,6 @@ export default function GetStartedScreen({ onComplete, onGoToSignIn, onBackToLan
         subscriptionStatus: 'free',
         subscriptionPlanId: null,
         subscriptionCurrentPeriodEnd: null,
-        whopUserId: null,
-        whopAccountId: null,
       });
 
       const trimmedSpace = spaceName.trim() || 'Default Space';

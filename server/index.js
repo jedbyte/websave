@@ -8,12 +8,13 @@ import admin from 'firebase-admin';
 import { EnvManager } from './envManager.js';
 import { LocalDatabase } from './database.js';
 import {
+  createCheckoutSession,
+  getSubscriptionByEmail,
   verifyWebhookSignature,
-  assertWhopConfigured,
-  getWhopMembershipsByUserId,
-  getWhopConfig,
-  listWhopPayments
-} from './whop.js';
+  cancelSubscription,
+  getDodoConfig,
+  assertDodoConfigured
+} from './dodoPayments.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,7 +23,7 @@ const rootDir = path.resolve(__dirname, '..');
 const envManager = new EnvManager(rootDir);
 const db = new LocalDatabase(rootDir, envManager.getTypedValues().DB_PATH);
 
-// Lazily initialize the Firebase Admin SDK (free tier) so the Whop webhook can
+// Lazily initialize the Firebase Admin SDK (free tier) so the Dodo webhook can
 // write subscription state to Firestore. Credentials come from the
 // FIREBASE_SERVICE_ACCOUNT_JSON env var (raw JSON or base64-encoded JSON).
 let adminDb = null;
@@ -42,28 +43,6 @@ function getAdminDb() {
   }
   adminDb = admin.firestore();
   return adminDb;
-}
-
-async function activateUserFromPayment(email, payment) {
-  const adminDb = getAdminDb();
-  // Find the user by email
-  const usersRef = adminDb.collection('users');
-  const snapshot = await usersRef.where('email', '==', email.toLowerCase()).limit(1).get();
-  if (snapshot.empty) {
-    console.warn('[whop] No user found with email:', email);
-    return;
-  }
-  const userDoc = snapshot.docs[0];
-  const periodEnd = payment.current_period_end || payment.paid_at || null;
-  await userDoc.ref.set({
-    subscriptionStatus: 'active',
-    subscriptionPlanId: payment.plan_id || null,
-    subscriptionCurrentPeriodEnd: periodEnd,
-    whopPaymentId: payment.id || null,
-    lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp()
-  }, { merge: true });
-  console.log('[whop] Activated Pro for', email, 'payment', payment.id);
 }
 
 const app = express();
@@ -141,13 +120,7 @@ app.use('/api', (req, res, next) => {
 });
 
 app.use(express.json({
-  limit: '20mb',
-  // Webhook signatures must be checked against the exact bytes Whop sent.
-  verify(req, _res, buffer) {
-    if (req.originalUrl?.startsWith('/api/whop/webhook')) {
-      req.rawBody = Buffer.from(buffer);
-    }
-  }
+  limit: '20mb'
 }));
 
 // Health check
@@ -477,58 +450,92 @@ app.post('/api/capture/ack', (req, res) => {
   res.json({ ok: true });
 });
 
-// --- Whop Payments API ---
-// Public Whop identifiers for the frontend (safe to expose: account/plan ids).
-app.get('/api/whop/config', (_req, res) => {
+// --- Dodo Payments API ---
+// Public Dodo config for the frontend (product ID, checkout URL).
+app.get('/api/dodo/config', (_req, res) => {
   try {
-    const cfg = getWhopConfig();
+    const cfg = getDodoConfig();
     res.json({
       ok: true,
-      accountId: cfg.accountId || null,
-      planId: cfg.planId || null,
-      checkoutHost: cfg.checkoutHost,
-      sandbox: cfg.isSandbox
+      productId: cfg.productId || null,
+      checkoutUrl: cfg.checkoutUrl
     });
   } catch (err) {
     res.json({ ok: false, error: err.message });
   }
 });
 
-// Webhook-independent verification: confirm a payment by email via the Whop API.
-app.get('/api/whop/verify/email/:email', async (req, res) => {
+// Create a Dodo checkout session for the current user.
+app.post('/api/dodo/checkout', async (req, res) => {
   try {
-    const email = String(req.params.email || '').toLowerCase();
-    if (!email) return res.status(400).json({ ok: false, error: 'Missing email' });
-    const payments = await listWhopPayments();
-    const match = payments.find((p) =>
-      String(p?.metadata?.email || '').toLowerCase() === email &&
-      ['succeeded', 'paid', 'completed'].includes(String(p?.status || '').toLowerCase())
-    );
-    if (!match) return res.json({ ok: true, active: false });
-    await activateUserFromPayment(email, match);
-    res.json({ ok: true, active: true });
+    const { email } = req.body || {};
+    if (!email || typeof email !== 'string') {
+      return res.status(400).json({ ok: false, error: 'Missing email' });
+    }
+    const session = await createCheckoutSession(email.trim().toLowerCase());
+    if (!session?.url) {
+      return res.status(500).json({ ok: false, error: 'Failed to create checkout session' });
+    }
+    res.json({ ok: true, checkoutUrl: session.url, sessionId: session.id });
   } catch (err) {
-    res.json({ ok: false, error: err.message });
+    console.error('[dodo] Checkout creation failed:', err.message);
+    res.status(500).json({ ok: false, error: 'Checkout creation failed' });
   }
 });
 
-// Whop webhook endpoint for payment.succeeded and other events
-app.post('/api/whop/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
+// Manual verification: check if a payment succeeded for the given email.
+app.get('/api/dodo/verify/:email', async (req, res) => {
   try {
-    const config = assertWhopConfigured();
-    const signature = req.headers['whop-signature'] || req.headers['x-whop-signature'];
+    const email = String(req.params.email || '').toLowerCase();
+    if (!email) return res.status(400).json({ ok: false, error: 'Missing email' });
+    const subscription = await getSubscriptionByEmail(email);
+    if (!subscription) {
+      return res.json({ ok: true, active: false });
+    }
+    const isActive = subscription.status === 'active' || subscription.status === 'trialing';
+    if (isActive) {
+      // Activate Pro in Firestore
+      const adminDb = getAdminDb();
+      const usersRef = adminDb.collection('users');
+      const snapshot = await usersRef.where('email', '==', email).limit(1).get();
+      if (!snapshot.empty) {
+        const userDoc = snapshot.docs[0];
+        const periodEnd = subscription.current_period_end || subscription.trial_end || null;
+        await userDoc.ref.set({
+          subscriptionStatus: 'active',
+          subscriptionPlanId: subscription.product_id || null,
+          subscriptionCurrentPeriodEnd: periodEnd,
+          dodoSubscriptionId: subscription.id || null,
+          lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+        console.log('[dodo] Activated Pro for', email, 'subscription', subscription.id);
+      }
+    }
+    res.json({ ok: true, active: isActive });
+  } catch (err) {
+    console.error('[dodo] Verification failed:', err.message);
+    res.status(500).json({ ok: false, error: 'Verification failed' });
+  }
+});
+
+// Dodo webhook endpoint for payment.succeeded and other events
+app.post('/api/dodo/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
+  try {
+    const config = assertDodoConfigured();
+    const signature = req.headers['dodo-signature'] || req.headers['x-dodo-signature'];
     const payload = req.rawBody?.toString('utf8');
     if (!payload) {
       return res.status(400).json({ ok: false, error: 'Missing raw webhook payload' });
     }
 
     if (!signature) {
-      return res.status(400).json({ ok: false, error: 'Missing Whop signature header' });
+      return res.status(400).json({ ok: false, error: 'Missing Dodo signature header' });
     }
 
-    const isValid = await verifyWebhookSignature(payload, signature, config.webhookSecret);
+    const isValid = verifyWebhookSignature(payload, signature, config.webhookSecret);
     if (!isValid) {
-      console.warn('[whop] Invalid webhook signature');
+      console.warn('[dodo] Invalid webhook signature');
       return res.status(401).json({ ok: false, error: 'Invalid signature' });
     }
 
@@ -537,73 +544,84 @@ app.post('/api/whop/webhook', express.raw({ type: 'application/json' }), async (
     // Idempotency: use event ID to prevent duplicate processing
     const eventId = event.id || event.event_id;
     if (eventId) {
-      const processedKey = `whop_processed_${eventId}`;
+      const processedKey = `dodo_processed_${eventId}`;
       if (global[processedKey]) {
         return res.json({ ok: true, duplicate: true });
       }
       global[processedKey] = true;
       // Cleanup old keys periodically (simple in-memory approach)
-      if (Object.keys(global).filter(k => k.startsWith('whop_processed_')).length > 1000) {
+      if (Object.keys(global).filter(k => k.startsWith('dodo_processed_')).length > 1000) {
         for (const k of Object.keys(global)) {
-          if (k.startsWith('whop_processed_')) delete global[k];
+          if (k.startsWith('dodo_processed_')) delete global[k];
         }
       }
     }
 
-    if (event.type === 'payment.succeeded') {
-      const payment = event.data?.payment;
-      const email = payment?.metadata?.email;
-      if (payment && email) {
-        await activateUserFromPayment(email, payment);
-        console.log('[whop] Activated Pro for', email, 'payment', payment.id);
+    if (event.type === 'payment.succeeded' || event.type === 'subscription.created' || event.type === 'subscription.updated') {
+      const subscription = event.data?.subscription || event.data?.payment?.subscription;
+      const email = subscription?.metadata?.email || subscription?.customer?.email;
+      if (subscription && email) {
+        const adminDb = getAdminDb();
+        const usersRef = adminDb.collection('users');
+        const snapshot = await usersRef.where('email', '==', email.toLowerCase()).limit(1).get();
+        if (!snapshot.empty) {
+          const userDoc = snapshot.docs[0];
+          const periodEnd = subscription.current_period_end || subscription.trial_end || null;
+          await userDoc.ref.set({
+            subscriptionStatus: 'active',
+            subscriptionPlanId: subscription.product_id || null,
+            subscriptionCurrentPeriodEnd: periodEnd,
+            dodoSubscriptionId: subscription.id || null,
+            lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          }, { merge: true });
+          console.log('[dodo] Activated/Updated Pro for', email, 'subscription', subscription.id);
+        } else {
+          console.warn('[dodo] No user found with email:', email);
+        }
       } else {
-        console.warn('[whop] payment.succeeded without metadata.email; cannot map to account');
+        console.warn('[dodo] Event missing subscription or email metadata');
       }
-    } else if (event.type === 'payment.failed') {
-      const payment = event.data?.payment;
-      if (payment) {
-        console.log('[whop] Payment failed:', payment.id, 'reason:', payment.failure_reason);
-      }
-    } else if (event.type === 'payment.refunded') {
-      const payment = event.data?.payment;
-      if (payment) {
-        console.log('[whop] Payment refunded:', payment.id);
-        // TODO: Revoke access if needed
+    } else if (event.type === 'subscription.cancelled' || event.type === 'payment.refunded') {
+      const subscription = event.data?.subscription;
+      const email = subscription?.metadata?.email || subscription?.customer?.email;
+      if (subscription && email) {
+        const adminDb = getAdminDb();
+        const usersRef = adminDb.collection('users');
+        const snapshot = await usersRef.where('email', '==', email.toLowerCase()).limit(1).get();
+        if (!snapshot.empty) {
+          const userDoc = snapshot.docs[0];
+          await userDoc.ref.set({
+            subscriptionStatus: 'cancelled',
+            subscriptionPlanId: null,
+            subscriptionCurrentPeriodEnd: null,
+            dodoSubscriptionId: null,
+            lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          }, { merge: true });
+          console.log('[dodo] Cancelled Pro for', email);
+        }
       }
     }
 
     res.json({ ok: true });
   } catch (err) {
-    console.error('[whop] Webhook handling failed:', err.message);
+    console.error('[dodo] Webhook handling failed:', err.message);
     res.status(500).json({ ok: false, error: 'Webhook processing failed' });
   }
 });
 
-// Check subscription status for a Whop user ID (server-side, for verification)
-app.get('/api/whop/subscription/:whopUserId', async (req, res) => {
+// Get current user's subscription status
+app.get('/api/dodo/subscription', async (req, res) => {
   try {
-    const { whopUserId } = req.params;
-    if (!whopUserId || !whopUserId.startsWith('user_')) {
-      return res.status(400).json({ ok: false, error: 'Invalid whopUserId' });
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith('Bearer ')) {
+      return res.status(401).json({ ok: false, error: 'Missing authorization' });
     }
-
-    const memberships = await getWhopMembershipsByUserId(whopUserId);
-    const config = assertWhopConfigured();
-    const activeMembership = memberships.find(m => 
-      m.plan_id === config.planId && 
-      (m.status === 'active' || m.status === 'trialing')
-    );
-
-    res.json({ 
-      ok: true, 
-      hasActiveSubscription: !!activeMembership,
-      planId: activeMembership?.plan_id,
-      status: activeMembership?.status,
-      currentPeriodEnd: activeMembership?.current_period_end,
-      cancelAtPeriodEnd: activeMembership?.cancel_at_period_end
-    });
+    // For now, return a placeholder - the frontend will use the subscription from context
+    res.json({ ok: true, hasActiveSubscription: false });
   } catch (err) {
-    console.error('[whop] Subscription check error:', err.message);
+    console.error('[dodo] Subscription check error:', err.message);
     res.status(500).json({ ok: false, error: 'Subscription check failed' });
   }
 });

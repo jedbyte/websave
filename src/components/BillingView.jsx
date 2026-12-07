@@ -8,23 +8,13 @@ import {
   WarningCircle
 } from '@phosphor-icons/react';
 import { TIERS, hasProAccess } from '../lib/features';
-import { runVerify, runDisconnect } from '../lib/paymentVerify';
-import { pollForPayment } from '../lib/paymentPoll';
 import Button from './ui/Button';
 import Card from './ui/Card';
 import StatusBanner from './ui/StatusBanner';
 
-const POLL_INTERVAL_MS = 5000;
-const POLL_MAX_ATTEMPTS = 120;
-
 export default function BillingView({ onBack, onShowToast, subscription, onSubscriptionChange }) {
   const [loading, setLoading] = useState(false);
-  const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState('');
-  const [planId, setPlanId] = useState(import.meta.env.VITE_WHOP_PLAN_ID || '');
-  const [checkoutHost, setCheckoutHost] = useState('https://whop.com');
-  const pollRef = useRef(null);
-  const attemptsRef = useRef(0);
   const subscriptionRef = useRef(subscription);
 
   useEffect(() => {
@@ -34,132 +24,72 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
   const email = subscriptionRef.current?.email;
   const isPro = subscriptionRef.current?.isPro === true;
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch('/api/whop/config');
-        const data = await res.json();
-        if (!cancelled && data?.ok) {
-          if (data.planId) setPlanId(data.planId);
-          if (data.checkoutHost) setCheckoutHost(data.checkoutHost);
-        }
-      } catch {
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
-
   const notify = (type, text) => {
     if (onShowToast) onShowToast(type, text);
   };
 
-  const stopPolling = useCallback(() => {
-    if (pollRef.current) {
-      clearInterval(pollRef.current);
-      pollRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => stopPolling, [stopPolling]);
-
-  const startCheckout = useCallback(async () => {
+  const handleUpgrade = useCallback(async () => {
     setError('');
     const sub = subscriptionRef.current;
     if (!sub?.email) {
       setError('You must be signed in to subscribe.');
       return;
     }
-    const email = sub.email;
-
-    let effectivePlanId = planId;
-    let effectiveHost = checkoutHost;
-    if (!planId) {
-      try {
-        const res = await fetch('/api/whop/config');
-        const data = await res.json();
-        if (data?.ok) {
-          if (data.planId) { effectivePlanId = data.planId; setPlanId(data.planId); }
-          if (data.checkoutHost) { effectiveHost = data.checkoutHost; setCheckoutHost(data.checkoutHost); }
-        }
-      } catch {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/dodo/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: sub.email })
+      });
+      const data = await res.json();
+      if (data?.ok && data.checkoutUrl) {
+        window.open(data.checkoutUrl, '_blank', 'noopener,noreferrer');
+        notify('info', 'Redirecting to checkout...');
+      } else {
+        setError(data?.error || 'Failed to create checkout session');
       }
+    } catch (err) {
+      setError(err?.message || 'Checkout failed');
+    } finally {
+      setLoading(false);
     }
-    if (!effectivePlanId) {
-      setError('Billing is not configured yet (missing plan id).');
-      return;
-    }
+  }, [notify, onSubscriptionChange]);
 
-    const url = `${effectiveHost}/checkout/${planId}?metadata[email]=${encodeURIComponent(email)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
-    setWaiting(true);
-    attemptsRef.current = 0;
-    stopPolling();
-
-    const pollConfig = {
-      stopPolling,
-      setWaiting,
-      fetchUserAndCheck: async (uid) => {
-        const { getUser, isSubscriptionActive } = await import('../lib/userStore');
-        const user = await getUser(uid);
-        return user && (await import('../lib/userStore')).isSubscriptionActive(user) ? user : null;
-      },
-      onSubscriptionChange,
-      notify,
-      setError,
-      setLoading,
-      maxAttempts: POLL_MAX_ATTEMPTS,
-      intervalMs: POLL_INTERVAL_MS
-    };
-
-    const pollResult = await pollForPayment(email, subscriptionRef.current?.uid, pollConfig);
-    if (pollResult.cleanup) {
-      // Store cleanup to allow manual stop if needed
-      pollRef.current = pollResult.cleanup;
-    }
-    if (!pollResult.success && pollResult.error) {
-      setError(pollResult.error);
-      setWaiting(false);
-    }
-  }, [planId, checkoutHost, notify, onSubscriptionChange, stopPolling]);
-
-  const verifyNow = useCallback(() => {
+  const verifyNow = useCallback(async () => {
     const sub = subscriptionRef.current;
     if (!sub?.email) return;
     setLoading(true);
     setError('');
-    fetch(`/api/whop/verify/email/${encodeURIComponent(sub.email)}`)
-      .then(res => res.json())
-      .then(data => {
-        if (data?.ok && data.active) {
-          stopPolling();
-          setWaiting(false);
-          import('../lib/userStore').then(({ getUser, isSubscriptionActive }) =>
-            getUser(subscriptionRef.current?.uid)
-          ).then(user => {
-            if (user && isSubscriptionActive(user)) {
-              const next = { ...user, isPro: true, email: sub.email };
-              onSubscriptionChange?.(next);
-              notify('success', 'Payment confirmed — WebSave Pro is active!');
-            }
-          });
-        } else if (data?.ok && !data.active) {
-          setError('No completed payment found yet. Finish checkout, then verify again.');
-        } else {
-          setError(data?.error || 'Verification failed');
-        }
-      })
-      .catch(err => {
-        setError(err?.message || 'Verification failed');
-      })
-      .finally(() => {
+    try {
+      const res = await fetch(`/api/dodo/verify/${encodeURIComponent(sub.email)}`);
+      const data = await res.json();
+      if (data?.ok && data.active) {
         setLoading(false);
-      });
-  }, [notify, onSubscriptionChange, stopPolling]);
+        import('../lib/userStore').then(({ getUser, isSubscriptionActive }) =>
+          getUser(subscriptionRef.current?.uid)
+        ).then(user => {
+          if (user && isSubscriptionActive(user)) {
+            const next = { ...user, isPro: true, email: sub.email };
+            onSubscriptionChange?.(next);
+            notify('success', 'Payment confirmed — WebSave Pro is active!');
+          }
+        });
+      } else if (data?.ok && !data.active) {
+        setError('No completed payment found yet. Finish checkout, then verify again.');
+      } else {
+        setError(data?.error || 'Verification failed');
+      }
+    } catch (err) {
+      setError(err?.message || 'Verification failed');
+    } finally {
+      setLoading(false);
+    }
+  }, [notify, onSubscriptionChange]);
 
   const handleDisconnect = useCallback(() => {
     const sub = subscriptionRef.current;
-    if (!window.confirm('Disconnect your Whop subscription? You will lose Pro access.')) return;
+    if (!window.confirm('Cancel your subscription? You will lose Pro access at the end of the billing period.')) return;
     setLoading(true);
     setError('');
     import('../lib/userStore').then(({ updateSubscriptionStatus }) => {
@@ -169,10 +99,10 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
       }
     }).then(() => {
       onSubscriptionChange?.(null);
-      notify('success', 'Whop subscription disconnected');
+      notify('success', 'Subscription cancelled');
     })
     .catch(err => {
-      setError(err?.message || 'Failed to disconnect');
+      setError(err?.message || 'Failed to cancel subscription');
     })
     .finally(() => {
       setLoading(false);
@@ -252,34 +182,25 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
           <div className="flex-1">
             <h3 className="text-lg font-semibold text-slate-950 dark:text-white">Upgrade to WebSave Pro</h3>
             <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Unlock advanced features. Payment is handled securely by Whop.
+              Unlock advanced features. Payment is handled securely by Dodo Payments.
             </p>
           </div>
         </div>
 
         {error && <StatusBanner type="error"><WarningCircle className="w-4 h-4 shrink-0" />{error}</StatusBanner>}
 
-        {waiting && (
-          <StatusBanner type="info" className="mb-3">
-            <div className="flex items-center gap-2">
-              <div className="animate-spin rounded-full h-4 w-4 border-2 border-brand-600 border-t-transparent" />
-              Waiting for payment confirmation... Complete checkout in the Whop tab, then return here.
-            </div>
-          </StatusBanner>
-        )}
-
         <div className="pt-2 border-t border-[var(--nb-ink)]">
           <Button
             className="w-full"
             size="lg"
-            onClick={startCheckout}
-            disabled={loading || waiting}
+            onClick={handleUpgrade}
+            disabled={loading}
           >
-            {waiting ? 'Waiting for payment...' : 'Subscribe with Whop — $20/mo'}
+            {loading ? 'Creating checkout...' : 'Subscribe with Dodo Payments — $20/mo'}
             <ArrowSquareOut className="w-4 h-4" />
           </Button>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
-            You&apos;ll be redirected to Whop to pay. Your subscription is linked to your account
+            You&apos;ll be redirected to Dodo Payments to pay. Your subscription is linked to your account
             automatically.
           </p>
         </div>
@@ -322,8 +243,11 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
 
       {error && <StatusBanner type="error"><WarningCircle className="w-4 h-4 shrink-0" />{error}</StatusBanner>}
 
+      <Button variant="secondary" onClick={verifyNow} disabled={loading} className="w-full">
+        Verify Payment
+      </Button>
       <Button variant="danger" onClick={handleDisconnect} disabled={loading} className="w-full">
-        Disconnect Whop Subscription
+        Cancel Subscription
       </Button>
     </Card>
     );

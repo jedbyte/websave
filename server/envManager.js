@@ -11,7 +11,6 @@ export const ENV_SCHEMA = [
   { key: 'ENABLE_EXTERNAL_FAVICONS', type: 'boolean', default: 'false', description: 'Fetch site favicons externally (false = 100% offline/local)' },
   { key: 'ENABLE_DAILY_MODE', type: 'boolean', default: 'true', description: 'Keep one optional list of visited links per day' },
   { key: 'ENABLE_CLOUD_SYNC', type: 'boolean', default: 'true', description: 'Enable sync and sync endpoints' },
-  { key: 'ENABLE_PIN_LOCK', type: 'boolean', default: 'true', description: 'Allow setting a PIN lock for privacy' },
   { key: 'ENABLE_AUTO_SAVE', type: 'boolean', default: 'true', description: 'Enable periodic auto-save snapshots' },
   { key: 'AUTO_SAVE_INTERVAL_MINUTES', type: 'number', default: '15', description: 'Minutes between automatic workspace snapshots' },
   { key: 'MAX_AUTOSAVE_SNAPSHOTS', type: 'number', default: '50', description: 'Maximum number of auto-saved snapshots to keep' },

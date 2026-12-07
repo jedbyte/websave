@@ -13,8 +13,6 @@
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",
-    "@whop/elements": "^1.10.0",
-    "@whop/elements-react": "^1.10.0",
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "firebase": "^13.4.0",

@@ -3,15 +3,13 @@ import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firest
 
 const USERS_COLLECTION = 'users';
 
-export async function createUser({ uid, email, whopUserId = null, whopAccountId = null, subscriptionStatus = 'free', subscriptionPlanId = null, subscriptionCurrentPeriodEnd = null }) {
+export async function createUser({ uid, email, subscriptionStatus = 'free', subscriptionPlanId = null, subscriptionCurrentPeriodEnd = null }) {
   const db = getFirebaseDb();
   const userRef = doc(db, 'users', uid);
   
   const userData = {
     uid,
     email,
-    whopUserId,
-    whopAccountId,
     subscriptionStatus,
     subscriptionPlanId,
     subscriptionCurrentPeriodEnd,
@@ -32,29 +30,6 @@ export async function getUser(uid) {
   return { ...userDoc.data(), uid: userDoc.id };
 }
 
-export async function getUserByEmail(email) {
-  // For webhook verification - we can query by email if needed
-  // But we'll primarily use UID-based lookup
-  return null;
-}
-
-export async function linkWhopAccount(uid, whopUserId, whopAccountId, planId, currentPeriodEnd) {
-  const db = getFirebaseDb();
-  const userRef = doc(db, 'users', uid);
-  
-  await updateDoc(userRef, {
-    whopUserId,
-    whopAccountId,
-    subscriptionStatus: 'active',
-    subscriptionPlanId: planId,
-    subscriptionCurrentPeriodEnd: currentPeriodEnd,
-    lastVerifiedAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-  
-  return getUser(uid);
-}
-
 export async function updateSubscriptionStatus(uid, status, planId = null, currentPeriodEnd = null) {
   const db = getFirebaseDb();
   const userRef = doc(db, 'users', uid);
@@ -70,16 +45,6 @@ export async function updateSubscriptionStatus(uid, status, planId = null, curre
   
   await updateDoc(userRef, updateData);
   return getUser(uid);
-}
-
-export async function getUsersByWhopUserId(whopUserId) {
-  // Not used in email-based flow, kept for compatibility
-  return [];
-}
-
-export async function getAllSubscribedUsers() {
-  // Not used in email-based flow
-  return [];
 }
 
 export function isSubscriptionActive(user) {

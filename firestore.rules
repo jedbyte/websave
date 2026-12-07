@@ -35,7 +35,7 @@ service cloud.firestore {
       allow create: if request.auth != null
         && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(
-             ['uid', 'email', 'whopUserId', 'whopAccountId',
+             ['uid', 'email', 'dodoSubscriptionId',
               'subscriptionStatus', 'subscriptionPlanId',
               'subscriptionCurrentPeriodEnd', 'createdAt', 'updatedAt',
               'lastVerifiedAt'])
@@ -45,7 +45,7 @@ service cloud.firestore {
       allow update: if request.auth != null
         && request.auth.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['whopUserId', 'whopAccountId', 'subscriptionStatus',
+             .hasOnly(['dodoSubscriptionId', 'subscriptionStatus',
                        'subscriptionPlanId', 'subscriptionCurrentPeriodEnd',
                        'lastVerifiedAt', 'updatedAt']);
       allow delete: if false;

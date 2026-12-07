@@ -61,6 +61,7 @@ const NAV = [
   ['backups', 'Backups & Share', ShareNetwork],
   ['passwords', 'Passwords', Key],
   ['cookies', 'Cookies & Groups', Cookie],
+  ['billing', 'Billing', CreditCard],
   ['settings', 'Settings', Gear]
 ];
 

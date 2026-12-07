@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Warning, Camera, SignOut, List, Moon, Palette, ShieldCheck, Sun, CreditCard, ClockCounterClockwise } from '@phosphor-icons/react';
+import { Warning, Camera, SignOut, List, Moon, Palette, ShieldCheck, Sun, ClockCounterClockwise } from '@phosphor-icons/react';
 import { useEnv } from '../context/EnvContext';
 import { useTheme } from '../context/ThemeContext';
 import { useSubscription } from '../context/SubscriptionContext';
@@ -371,23 +371,6 @@ export default function SettingsView({
             </span>
           </li>
         </ul>
-      </Card>
-
-      {/* Billing & Subscription */}
-      <Card className="p-5 space-y-3">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2">
-            <CreditCard className="w-5 h-5 text-slate-500 dark:text-slate-400" />
-            <h3 className="text-base font-semibold text-gray-900 dark:text-white">Billing &amp; Subscription</h3>
-          </div>
-          <Button variant="secondary" size="sm" onClick={() => onNavigate?.('billing')}>
-            <CreditCard className="w-3.5 h-3.5" />
-            Manage
-          </Button>
-        </div>
-        <p className="text-sm text-gray-600">
-          Upgrade to WebSave Pro for unlimited Spaces, advanced recovery, and priority sync.
-        </p>
       </Card>
 
       {/* Danger Zone */}

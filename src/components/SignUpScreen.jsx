@@ -47,8 +47,6 @@ export default function SignUpScreen({ onComplete, onGoToSignIn, onBackToLanding
         subscriptionStatus: 'free',
         subscriptionPlanId: null,
         subscriptionCurrentPeriodEnd: null,
-        whopUserId: null,
-        whopAccountId: null,
       });
 
       onComplete?.({ uid: result.user.uid, email: trimmedEmail });
