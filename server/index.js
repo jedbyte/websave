@@ -44,9 +44,18 @@ function getAdminDb() {
   return adminDb;
 }
 
-async function activateUserFromPayment(username, payment) {
+async function activateUserFromPayment(email, payment) {
+  const adminDb = getAdminDb();
+  // Find the user by email
+  const usersRef = adminDb.collection('users');
+  const snapshot = await usersRef.where('email', '==', email.toLowerCase()).limit(1).get();
+  if (snapshot.empty) {
+    console.warn('[whop] No user found with email:', email);
+    return;
+  }
+  const userDoc = snapshot.docs[0];
   const periodEnd = payment.current_period_end || payment.paid_at || null;
-  await getAdminDb().collection('users').doc(String(username).toLowerCase()).set({
+  await userDoc.ref.set({
     subscriptionStatus: 'active',
     subscriptionPlanId: payment.plan_id || null,
     subscriptionCurrentPeriodEnd: periodEnd,
@@ -54,6 +63,7 @@ async function activateUserFromPayment(username, payment) {
     lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
     updatedAt: admin.firestore.FieldValue.serverTimestamp()
   }, { merge: true });
+  console.log('[whop] Activated Pro for', email, 'payment', payment.id);
 }
 
 const app = express();
@@ -484,18 +494,18 @@ app.get('/api/whop/config', (_req, res) => {
   }
 });
 
-// Webhook-independent verification: confirm a payment by username via the Whop API.
-app.get('/api/whop/verify/:username', async (req, res) => {
+// Webhook-independent verification: confirm a payment by email via the Whop API.
+app.get('/api/whop/verify/email/:email', async (req, res) => {
   try {
-    const username = String(req.params.username || '').toLowerCase();
-    if (!username) return res.status(400).json({ ok: false, error: 'Missing username' });
+    const email = String(req.params.email || '').toLowerCase();
+    if (!email) return res.status(400).json({ ok: false, error: 'Missing email' });
     const payments = await listWhopPayments();
     const match = payments.find((p) =>
-      String(p?.metadata?.username || '').toLowerCase() === username &&
+      String(p?.metadata?.email || '').toLowerCase() === email &&
       ['succeeded', 'paid', 'completed'].includes(String(p?.status || '').toLowerCase())
     );
     if (!match) return res.json({ ok: true, active: false });
-    await activateUserFromPayment(username, match);
+    await activateUserFromPayment(email, match);
     res.json({ ok: true, active: true });
   } catch (err) {
     res.json({ ok: false, error: err.message });
@@ -542,12 +552,12 @@ app.post('/api/whop/webhook', express.raw({ type: 'application/json' }), async (
 
     if (event.type === 'payment.succeeded') {
       const payment = event.data?.payment;
-      const username = payment?.metadata?.username;
-      if (payment && username) {
-        await activateUserFromPayment(username, payment);
-        console.log('[whop] Activated Pro for', username, 'payment', payment.id);
+      const email = payment?.metadata?.email;
+      if (payment && email) {
+        await activateUserFromPayment(email, payment);
+        console.log('[whop] Activated Pro for', email, 'payment', payment.id);
       } else {
-        console.warn('[whop] payment.succeeded without metadata.username; cannot map to account');
+        console.warn('[whop] payment.succeeded without metadata.email; cannot map to account');
       }
     } else if (event.type === 'payment.failed') {
       const payment = event.data?.payment;

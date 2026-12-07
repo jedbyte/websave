@@ -1,28 +1,15 @@
 import { getFirebaseDb } from './firebase';
-import { doc, getDoc, setDoc, updateDoc, collection, query, where, getDocs, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 
 const USERS_COLLECTION = 'users';
 
-async function hashPassword(password) {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(password);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
-export async function createUser({ username, password, whopUserId = null, whopAccountId = null }) {
+export async function createUser({ uid, email, whopUserId = null, whopAccountId = null }) {
   const db = getFirebaseDb();
-  const usernameLower = username.toLowerCase().trim();
+  const userRef = doc(db, 'users', uid);
   
-  const existing = await getDoc(doc(db, USERS_COLLECTION, usernameLower));
-  if (existing.exists()) {
-    throw new Error('Username already taken');
-  }
-
   const userData = {
-    username: usernameLower,
-    passwordHash: await hashPassword(password),
+    uid,
+    email,
     whopUserId,
     whopAccountId,
     subscriptionStatus: whopUserId ? 'active' : 'free',
@@ -30,96 +17,85 @@ export async function createUser({ username, password, whopUserId = null, whopAc
     subscriptionCurrentPeriodEnd: null,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
-    lastVerifiedAt: null
+    lastVerifiedAt: null,
   };
 
-  await setDoc(doc(db, USERS_COLLECTION, usernameLower), userData);
-  return { ...userData, passwordHash: undefined };
+  await setDoc(userRef, userData);
+  return { ...userData, createdAt: new Date(), updatedAt: new Date() };
 }
 
-export async function verifyUser(username, password) {
+export async function getUser(uid) {
   const db = getFirebaseDb();
-  const usernameLower = username.toLowerCase().trim();
-  
-  const userDoc = await getDoc(doc(db, USERS_COLLECTION, usernameLower));
-  if (!userDoc.exists()) {
-    return { success: false, error: 'Invalid credentials' };
-  }
-
-  const user = userDoc.data();
-  const inputHash = await hashPassword(password);
-  if (user.passwordHash !== inputHash) {
-    return { success: false, error: 'Invalid credentials' };
-  }
-
-  return { success: true, user: { ...user, passwordHash: undefined } };
-}
-
-export async function getUser(username) {
-  const db = getFirebaseDb();
-  const usernameLower = username.toLowerCase().trim();
-  
-  const userDoc = await getDoc(doc(db, USERS_COLLECTION, usernameLower));
+  const userRef = doc(db, 'users', uid);
+  const userDoc = await getDoc(userRef);
   if (!userDoc.exists()) return null;
-  
-  const user = userDoc.data();
-  return { ...user, passwordHash: undefined };
+  return { ...userDoc.data(), uid: userDoc.id };
 }
 
-export async function linkWhopAccount(username, whopUserId, whopAccountId, planId, currentPeriodEnd) {
+export async function getUserByEmail(email) {
+  // For webhook verification - we can query by email if needed
+  // But we'll primarily use UID-based lookup
+  return null;
+}
+
+export async function linkWhopAccount(uid, whopUserId, whopAccountId, planId, currentPeriodEnd) {
   const db = getFirebaseDb();
-  const usernameLower = username.toLowerCase().trim();
+  const userRef = doc(db, 'users', uid);
   
-  await updateDoc(doc(db, USERS_COLLECTION, usernameLower), {
+  await updateDoc(userRef, {
     whopUserId,
     whopAccountId,
     subscriptionStatus: 'active',
     subscriptionPlanId: planId,
     subscriptionCurrentPeriodEnd: currentPeriodEnd,
     lastVerifiedAt: serverTimestamp(),
-    updatedAt: serverTimestamp()
+    updatedAt: serverTimestamp(),
   });
   
-  return getUser(usernameLower);
+  return getUser(uid);
 }
 
-export async function updateSubscriptionStatus(username, status, planId = null, currentPeriodEnd = null) {
+export async function updateSubscriptionStatus(uid, status, planId = null, currentPeriodEnd = null) {
   const db = getFirebaseDb();
-  const usernameLower = username.toLowerCase().trim();
+  const userRef = doc(db, 'users', uid);
   
   const updateData = {
     subscriptionStatus: status,
     lastVerifiedAt: serverTimestamp(),
-    updatedAt: serverTimestamp()
+    updatedAt: serverTimestamp(),
   };
   
   if (planId) updateData.subscriptionPlanId = planId;
   if (currentPeriodEnd) updateData.subscriptionCurrentPeriodEnd = currentPeriodEnd;
   
-  await updateDoc(doc(db, USERS_COLLECTION, usernameLower), updateData);
-  return getUser(usernameLower);
+  await updateDoc(userRef, updateData);
+  return getUser(uid);
 }
 
 export async function getUsersByWhopUserId(whopUserId) {
-  const db = getFirebaseDb();
-  const q = query(collection(db, USERS_COLLECTION), where('whopUserId', '==', whopUserId));
-  const snapshot = await getDocs(q);
-  return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data(), passwordHash: undefined }));
+  // Not used in email-based flow, kept for compatibility
+  return [];
 }
 
 export async function getAllSubscribedUsers() {
-  const db = getFirebaseDb();
-  const q = query(collection(db, USERS_COLLECTION), where('subscriptionStatus', '==', 'active'));
-  const snapshot = await getDocs(q);
-  return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data(), passwordHash: undefined }));
+  // Not used in email-based flow
+  return [];
 }
 
 export function isSubscriptionActive(user) {
   if (!user) return false;
   if (user.subscriptionStatus !== 'active') return false;
   if (user.subscriptionCurrentPeriodEnd) {
-    const endDate = user.subscriptionCurrentPeriodEnd.toDate ? user.subscriptionCurrentPeriodEnd.toDate() : new Date(user.subscriptionCurrentPeriodEnd);
+    const endDate = user.subscriptionCurrentPeriodEnd.toDate
+      ? user.subscriptionCurrentPeriodEnd.toDate()
+      : new Date(user.subscriptionCurrentPeriodEnd);
     if (endDate < new Date()) return false;
   }
   return true;
+}
+
+export async function fetchUserAndCheck(uid) {
+  const user = await getUser(uid);
+  if (!user) return { user: null, isPro: false };
+  return { user, isPro: isSubscriptionActive(user) };
 }

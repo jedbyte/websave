@@ -8,12 +8,13 @@ import {
   WarningCircle
 } from '@phosphor-icons/react';
 import { TIERS, hasProAccess } from '../lib/features';
+import { runVerify, runDisconnect } from '../lib/paymentVerify';
 import Button from './ui/Button';
 import Card from './ui/Card';
 import StatusBanner from './ui/StatusBanner';
 
 const POLL_INTERVAL_MS = 5000;
-const POLL_MAX_ATTEMPTS = 120; // ~10 minutes
+const POLL_MAX_ATTEMPTS = 120;
 
 export default function BillingView({ onBack, onShowToast, subscription, onSubscriptionChange }) {
   const [loading, setLoading] = useState(false);
@@ -23,13 +24,15 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
   const [checkoutHost, setCheckoutHost] = useState('https://whop.com');
   const pollRef = useRef(null);
   const attemptsRef = useRef(0);
+  const subscriptionRef = useRef(subscription);
 
-  const username = sessionStorage.getItem('ws_user');
-  const isPro = hasProAccess(subscription);
+  useEffect(() => {
+    subscriptionRef.current = subscription;
+  }, [subscription]);
 
-  // Prefer the server-provided plan id (set on Render); fall back to the
-  // build-time VITE_ value. This avoids empty config when Vercel env vars are
-  // set after the last build.
+  const email = subscriptionRef.current?.email;
+  const isPro = subscriptionRef.current?.isPro === true;
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -41,7 +44,6 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
           if (data.checkoutHost) setCheckoutHost(data.checkoutHost);
         }
       } catch {
-        // Keep the build-time value.
       }
     })();
     return () => { cancelled = true; };
@@ -62,14 +64,16 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
 
   const startCheckout = useCallback(async () => {
     setError('');
-    if (!username) {
+    const sub = subscriptionRef.current;
+    if (!sub?.email) {
       setError('You must be signed in to subscribe.');
       return;
     }
+    const email = sub.email;
 
     let effectivePlanId = planId;
     let effectiveHost = checkoutHost;
-    if (!effectivePlanId) {
+    if (!planId) {
       try {
         const res = await fetch('/api/whop/config');
         const data = await res.json();
@@ -78,7 +82,6 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
           if (data.checkoutHost) { effectiveHost = data.checkoutHost; setCheckoutHost(data.checkoutHost); }
         }
       } catch {
-        // Ignore; handled below.
       }
     }
     if (!effectivePlanId) {
@@ -86,77 +89,91 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
       return;
     }
 
-    const url = `${effectiveHost}/checkout/${effectivePlanId}?metadata[username]=${encodeURIComponent(username)}`;
+    const url = `${effectiveHost}/checkout/${planId}?metadata[email]=${encodeURIComponent(email)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
     setWaiting(true);
     attemptsRef.current = 0;
     stopPolling();
 
-    pollRef.current = setInterval(async () => {
-      attemptsRef.current += 1;
-      try {
+    const pollConfig = {
+      stopPolling,
+      setWaiting,
+      fetchUserAndCheck: async (uid) => {
         const { getUser, isSubscriptionActive } = await import('../lib/userStore');
-        const user = await getUser(username);
-        if (user && isSubscriptionActive(user)) {
-          stopPolling();
-          setWaiting(false);
-          const next = { ...user, isPro: true };
-          onSubscriptionChange?.(next);
-          notify('success', 'Payment confirmed — WebSave Pro is active!');
-        } else if (attemptsRef.current >= POLL_MAX_ATTEMPTS) {
-          stopPolling();
-          setWaiting(false);
-          setError('Still waiting for payment confirmation. Refresh later or contact support.');
-        }
-      } catch {
-        // Ignore transient errors while polling.
-      }
-    }, POLL_INTERVAL_MS);
-  }, [username, planId, checkoutHost, notify, onSubscriptionChange, stopPolling]);
+        const user = await getUser(uid);
+        return user && (await import('../lib/userStore')).isSubscriptionActive(user) ? user : null;
+      },
+      onSubscriptionChange,
+      notify,
+      setError,
+      setLoading,
+      maxAttempts: POLL_MAX_ATTEMPTS,
+      intervalMs: POLL_INTERVAL_MS
+    };
 
-  const verifyNow = useCallback(async () => {
-    if (!username) return;
+    pollForPayment(email, subscriptionRef.current?.uid, pollConfig).then(result => {
+      if (!result.success) {
+        setError(result.error);
+        setWaiting(false);
+      }
+    });
+  }, [planId, checkoutHost, notify, onSubscriptionChange, stopPolling]);
+
+  const verifyNow = useCallback(() => {
+    const sub = subscriptionRef.current;
+    if (!sub?.email) return;
     setLoading(true);
     setError('');
-    try {
-      const res = await fetch(`/api/whop/verify/${encodeURIComponent(username)}`);
-      const data = await res.json();
-      if (data?.ok && data.active) {
-        stopPolling();
-        setWaiting(false);
-        const { getUser } = await import('../lib/userStore');
-        const user = await getUser(username);
-        onSubscriptionChange?.({ ...(user || {}), isPro: true });
-        notify('success', 'Payment confirmed — WebSave Pro is active!');
-      } else if (data?.ok && !data.active) {
-        setError('No completed payment found yet. Finish checkout, then verify again.');
-      } else {
-        setError(data?.error || 'Verification failed');
-      }
-    } catch (err) {
-      setError(err?.message || 'Verification failed');
-    } finally {
-      setLoading(false);
-    }
-  }, [username, notify, onSubscriptionChange, stopPolling]);
+    fetch(`/api/whop/verify/email/${encodeURIComponent(sub.email)}`)
+      .then(res => res.json())
+      .then(data => {
+        if (data?.ok && data.active) {
+          stopPolling();
+          setWaiting(false);
+          import('../lib/userStore').then(({ getUser, isSubscriptionActive }) =>
+            getUser(subscriptionRef.current?.uid)
+          ).then(user => {
+            if (user && isSubscriptionActive(user)) {
+              const next = { ...user, isPro: true, email: sub.email };
+              onSubscriptionChange?.(next);
+              notify('success', 'Payment confirmed — WebSave Pro is active!');
+            }
+          });
+        } else if (data?.ok && !data.active) {
+          setError('No completed payment found yet. Finish checkout, then verify again.');
+        } else {
+          setError(data?.error || 'Verification failed');
+        }
+      })
+      .catch(err => {
+        setError(err?.message || 'Verification failed');
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [notify, onSubscriptionChange, stopPolling]);
 
-  const handleDisconnect = useCallback(async () => {
+  const handleDisconnect = useCallback(() => {
+    const sub = subscriptionRef.current;
     if (!window.confirm('Disconnect your Whop subscription? You will lose Pro access.')) return;
     setLoading(true);
     setError('');
-    try {
-      const { updateSubscriptionStatus } = await import('../lib/userStore');
-      if (username) {
-        await updateSubscriptionStatus(username, 'free');
+    import('../lib/userStore').then(({ updateSubscriptionStatus }) => {
+      const sub = subscriptionRef.current;
+      if (sub?.uid) {
+        return updateSubscriptionStatus(sub.uid, 'free');
       }
+    }).then(() => {
       onSubscriptionChange?.(null);
       notify('success', 'Whop subscription disconnected');
-    } catch (err) {
+    })
+    .catch(err => {
       setError(err?.message || 'Failed to disconnect');
-    } finally {
+    })
+    .finally(() => {
       setLoading(false);
-    }
-  }, [username, notify, onSubscriptionChange]);
+    });
+  }, [notify, onSubscriptionChange]);
 
   const renderTierCards = () => (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
@@ -167,12 +184,14 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
         </div>
         <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">The complete core experience.</p>
         <ul className="space-y-2 text-sm">
-          {TIERS.FREE.features.map((f, i) => (
-            <li key={i} className="flex items-start gap-2">
-              <CheckCircle className="w-4 h-4 text-success-500 shrink-0 mt-0.5" />
-              <span className="text-slate-700 dark:text-slate-300">{f.text}</span>
-            </li>
-          ))}
+          {TIERS.FREE.features.map((f, i) => {
+            return (
+              <li key={i} className="flex items-start gap-2">
+                <CheckCircle className="w-4 h-4 text-success-500 shrink-0 mt-0.5" />
+                <span className="text-slate-700 dark:text-slate-300">{f.text}</span>
+              </li>
+            );
+          })}
         </ul>
         <div className="mt-4 pt-4 border-t border-[var(--nb-ink)]">
           <span className="inline-flex items-center px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs font-medium">
@@ -194,12 +213,14 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
         </div>
         <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">Everything in Free, plus advanced capabilities.</p>
         <ul className="space-y-2 text-sm">
-          {TIERS.PRO.features.map((f, i) => (
-            <li key={i} className={`flex items-start gap-2 ${f.bold ? 'font-semibold' : ''}`}>
-              <CheckCircle className="w-4 h-4 text-brand-500 shrink-0 mt-0.5" />
-              <span className="text-slate-700 dark:text-slate-300">{f.text}</span>
-            </li>
-          ))}
+          {TIERS.PRO.features.map((f, i) => {
+            return (
+              <li key={i} className={`flex items-start gap-2 ${f.bold ? 'font-semibold' : ''}`}>
+                <CheckCircle className="w-4 h-4 text-brand-500 shrink-0 mt-0.5" />
+                <span className="text-slate-700 dark:text-slate-300">{f.text}</span>
+              </li>
+            );
+          })}
         </ul>
         <div className="mt-4 pt-4 border-t border-[var(--nb-ink)]">
           {isPro ? (
@@ -238,7 +259,7 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
           <StatusBanner type="info" className="mb-3">
             <div className="flex items-center gap-2">
               <div className="animate-spin rounded-full h-4 w-4 border-2 border-brand-600 border-t-transparent" />
-              Waiting for payment confirmation… Complete checkout in the Whop tab, then return here.
+              Waiting for payment confirmation... Complete checkout in the Whop tab, then return here.
             </div>
           </StatusBanner>
         )}
@@ -250,36 +271,28 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
             onClick={startCheckout}
             disabled={loading || waiting}
           >
-            {waiting ? 'Waiting for payment…' : 'Subscribe with Whop — $20/mo'}
+            {waiting ? 'Waiting for payment...' : 'Subscribe with Whop — $20/mo'}
             <ArrowSquareOut className="w-4 h-4" />
           </Button>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
             You&apos;ll be redirected to Whop to pay. Your subscription is linked to your account
             automatically.
           </p>
-          {waiting && (
-            <Button
-              variant="secondary"
-              className="w-full mt-2"
-              onClick={verifyNow}
-              disabled={loading}
-            >
-              {loading ? 'Verifying…' : 'Verify payment now'}
-            </Button>
-          )}
         </div>
       </Card>
     </>
   );
 
-  const renderProActive = () => (
+  const renderProActive = () => {
+    const sub = subscriptionRef.current;
+    return (
     <Card className="p-6 space-y-4">
       <StatusBanner type="success" className="mb-4">
         <div className="flex items-center gap-2">
           <Crown className="w-5 h-5 text-yellow-500 shrink-0" />
           <div>
             <p className="font-medium">WebSave Pro Active</p>
-            <p className="text-sm opacity-80">Logged in as {subscription?.username || username}</p>
+            <p className="text-sm opacity-80">Logged in as {sub?.email}</p>
           </div>
         </div>
       </StatusBanner>
@@ -293,11 +306,11 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
           <span>Status</span>
           <span className="font-medium text-success-600 dark:text-success-400">Active</span>
         </div>
-        {subscription?.subscriptionCurrentPeriodEnd && (
+        {sub?.subscriptionCurrentPeriodEnd && (
           <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/50 rounded-lg">
             <span>Renews</span>
             <span className="font-medium">
-              {new Date(subscription.subscriptionCurrentPeriodEnd).toLocaleDateString()}
+              {new Date(sub.subscriptionCurrentPeriodEnd).toLocaleDateString()}
             </span>
           </div>
         )}
@@ -309,7 +322,8 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
         Disconnect Whop Subscription
       </Button>
     </Card>
-  );
+    );
+  };
 
   return (
     <div className="ws-page space-y-6 max-w-3xl">
@@ -324,7 +338,7 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
         </div>
       </div>
 
-      {isPro ? renderProActive() : renderWelcome()}
+      {subscriptionRef.current?.isPro ? renderProActive() : renderWelcome()}
     </div>
   );
 }

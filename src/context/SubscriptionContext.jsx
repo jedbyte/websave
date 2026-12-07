@@ -1,5 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { hasProAccess } from '../lib/features';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { getFirebaseAuth } from '../lib/firebase';
+import { getUser, isSubscriptionActive } from '../lib/userStore';
 
 const STORAGE_KEY = 'websave_subscription';
 const SubscriptionContext = createContext(null);
@@ -27,31 +30,30 @@ export function SubscriptionProvider({ children }) {
     }
   }, []);
 
-  // Re-verify the signed-in account's subscription from Firestore. The account
-  // (username/password) is the source of truth; payment status is written there
-  // by the Whop webhook. Silent: failures leave the cached value untouched.
+  // Re-verify the signed-in account's subscription from Firestore.
+  // The account is keyed by Firebase UID.
   const verify = useCallback(async () => {
-    const username = sessionStorage.getItem('ws_user');
-    if (!username) {
+    const auth = getFirebaseAuth();
+    const user = auth.currentUser;
+    if (!user) {
       setSubscriptionState((prev) => (prev ? null : prev));
       return;
     }
     try {
-      const { getUser, isSubscriptionActive } = await import('../lib/userStore');
-      const user = await getUser(username);
-      if (!user) return;
-      const isPro = isSubscriptionActive(user);
+      const userDoc = await getUser(user.uid);
+      if (!userDoc) return;
+      const isPro = isSubscriptionActive(userDoc);
       setSubscriptionState((prev) => {
         if (
           prev &&
-          prev.username === user.username &&
+          prev.uid === userDoc.uid &&
           prev.isPro === isPro &&
-          prev.subscriptionStatus === user.subscriptionStatus &&
-          prev.subscriptionCurrentPeriodEnd === user.subscriptionCurrentPeriodEnd
+          prev.subscriptionStatus === userDoc.subscriptionStatus &&
+          prev.subscriptionCurrentPeriodEnd === userDoc.subscriptionCurrentPeriodEnd
         ) {
           return prev;
         }
-        const next = { ...user, isPro };
+        const next = { ...userDoc, isPro, email: user.email };
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
         } catch {
@@ -65,10 +67,15 @@ export function SubscriptionProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    verify();
-    const onAuth = () => verify();
-    window.addEventListener('websave:auth', onAuth);
-    return () => window.removeEventListener('websave:auth', onAuth);
+    const auth = getFirebaseAuth();
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (user) {
+        verify();
+      } else {
+        setSubscriptionState(null);
+      }
+    });
+    return () => unsubscribe();
   }, [verify]);
 
   const isPro = useMemo(() => hasProAccess(subscription), [subscription]);

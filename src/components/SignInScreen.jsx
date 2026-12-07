@@ -1,35 +1,40 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Eye, EyeSlash } from '@phosphor-icons/react';
+import { ArrowLeft, Eye, EyeSlash, Envelope, Lock, WarningCircle } from '@phosphor-icons/react';
 import { backgroundOverlay } from '../lib/brandAssets';
-import { verifyUser } from '../lib/userStore';
+import { signInWithEmailAndPassword } from 'firebase/auth';
+import { getFirebaseAuth } from '../lib/firebase';
 import BrandLogo from './BrandLogo';
 import Button from './ui/Button';
 import StatusBanner from './ui/StatusBanner';
 
-export default function SignInScreen({ onSignIn, onBackToLanding, onCreateAccount }) {
-  const [username, setUsername] = useState('');
+export default function SignInScreen({ onSignedIn, onCreateAccount, onForgotPassword, onBackToLanding }) {
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [show, setShow] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    if (!username.trim() || !password) {
-      setError('Enter your username and password.');
+    if (!email.trim() || !password) {
+      setError('Enter your email and password.');
       return;
     }
     setBusy(true);
     try {
-      const result = await verifyUser(username, password);
-      if (!result.success) {
-        setError(result.error || 'Invalid username or password.');
-        return;
-      }
-      onSignIn(result.user.username);
+      const auth = getFirebaseAuth();
+      const result = await signInWithEmailAndPassword(auth, email.trim(), password);
+      onSignedIn?.(result.user);
     } catch (err) {
-      setError(err?.message || 'Sign in failed. Check your connection and try again.');
+      const code = err.code;
+      if (code === 'auth/user-not-found' || code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+        setError('Invalid email or password.');
+      } else if (code === 'auth/too-many-requests') {
+        setError('Too many attempts. Try again later.');
+      } else {
+        setError(err.message || 'Sign in failed. Check your connection and try again.');
+      }
     } finally {
       setBusy(false);
     }
@@ -53,42 +58,48 @@ export default function SignInScreen({ onSignIn, onBackToLanding, onCreateAccoun
           Sign in to WebSave
         </h1>
         <p className="text-sm text-slate-500 dark:text-slate-400 text-center mt-1 mb-6">
-          Enter your username and password to restore your account and subscription.
+          Enter your email and password to access your workspace.
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label htmlFor="signin-username" className="sr-only">Username</label>
-            <input
-              id="signin-username"
-              type="text"
-              value={username}
-              onChange={(e) => { setError(''); setUsername(e.target.value); }}
-              placeholder="Username"
-              autoFocus
-              autoComplete="username"
-              className="w-full py-3 px-4 border border-[var(--nb-ink)] rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:shadow-[0_0_0_3px_var(--nb-focus-color)]"
-            />
+            <label htmlFor="signin-email" className="sr-only">Email</label>
+            <div className="relative">
+              <Envelope className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+              <input
+                id="signin-email"
+                type="email"
+                value={email}
+                onChange={(e) => { setError(''); setEmail(e.target.value); }}
+                placeholder="Email"
+                autoComplete="email"
+                autoFocus
+                className="w-full py-3 pl-10 pr-4 border border-[var(--nb-ink)] rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:shadow-[0_0_0_3px_var(--nb-focus-color)]"
+              />
+            </div>
           </div>
           <div className="relative">
             <label htmlFor="signin-password" className="sr-only">Password</label>
-            <input
-              id="signin-password"
-              type={show ? 'text' : 'password'}
-              value={password}
-              onChange={(e) => { setError(''); setPassword(e.target.value); }}
-              placeholder="Password"
-              autoComplete="current-password"
-              className="w-full py-3 pl-4 pr-10 border border-[var(--nb-ink)] rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:shadow-[0_0_0_3px_var(--nb-focus-color)]"
-            />
-            <button
-              type="button"
-              onClick={() => setShow((v) => !v)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-              aria-label={show ? 'Hide password' : 'Show password'}
-            >
-              {show ? <EyeSlash className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            </button>
+            <div className="relative">
+              <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+              <input
+                id="signin-password"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => { setError(''); setPassword(e.target.value); }}
+                placeholder="Password"
+                autoComplete="current-password"
+                className="w-full py-3 pl-10 pr-10 border border-[var(--nb-ink)] rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:shadow-[0_0_0_3px_var(--nb-focus-color)]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? <EyeSlash className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+              </button>
+            </div>
           </div>
 
           {error && <StatusBanner type="error">{error}</StatusBanner>}
@@ -99,15 +110,20 @@ export default function SignInScreen({ onSignIn, onBackToLanding, onCreateAccoun
         </form>
 
         <div className="mt-5 pt-4 flex flex-col items-center gap-2 text-center">
-          {onCreateAccount && (
-            <button
-              type="button"
-              onClick={onCreateAccount}
-              className="text-xs font-medium text-brand-600 dark:text-brand-400 hover:underline"
-            >
-              Need an account? Get started
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onForgotPassword}
+            className="text-xs font-medium text-brand-600 dark:text-brand-400 hover:underline"
+          >
+            Forgot password?
+          </button>
+          <button
+            type="button"
+            onClick={onCreateAccount}
+            className="text-xs font-medium text-brand-600 dark:text-brand-400 hover:underline"
+          >
+            Need an account? Create one
+          </button>
           {onBackToLanding && (
             <button
               type="button"
