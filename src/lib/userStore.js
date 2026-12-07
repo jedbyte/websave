@@ -3,7 +3,7 @@ import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firest
 
 const USERS_COLLECTION = 'users';
 
-export async function createUser({ uid, email, whopUserId = null, whopAccountId = null }) {
+export async function createUser({ uid, email, whopUserId = null, whopAccountId = null, subscriptionStatus = 'free', subscriptionPlanId = null, subscriptionCurrentPeriodEnd = null }) {
   const db = getFirebaseDb();
   const userRef = doc(db, 'users', uid);
   
@@ -12,9 +12,9 @@ export async function createUser({ uid, email, whopUserId = null, whopAccountId 
     email,
     whopUserId,
     whopAccountId,
-    subscriptionStatus: whopUserId ? 'active' : 'free',
-    subscriptionPlanId: null,
-    subscriptionCurrentPeriodEnd: null,
+    subscriptionStatus,
+    subscriptionPlanId,
+    subscriptionCurrentPeriodEnd,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
     lastVerifiedAt: null,

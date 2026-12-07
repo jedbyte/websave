@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Warning, Camera, Lock, SignOut, List, Moon, Palette, ShieldCheck, Sun, CreditCard, ClockCounterClockwise } from '@phosphor-icons/react';
+import { Warning, Camera, SignOut, List, Moon, Palette, ShieldCheck, Sun, CreditCard, ClockCounterClockwise } from '@phosphor-icons/react';
 import { useEnv } from '../context/EnvContext';
 import { useTheme } from '../context/ThemeContext';
 import { useSubscription } from '../context/SubscriptionContext';
@@ -188,8 +188,7 @@ export default function SettingsView({
               <h3 className="text-base font-semibold text-gray-900 dark:text-white">Local-first, no account</h3>
         </div>
         <p className="text-sm text-gray-600">
-          Everything — collections, cookies, and passwords — stays on this device. Set a PIN or
-          password below to lock your account when you log out, or use an encrypted backup file to
+          Everything — collections, cookies, and passwords — stays on this device. Use an encrypted backup file to
           move your workspace elsewhere.
         </p>
       </Card>
@@ -358,7 +357,7 @@ export default function SettingsView({
             </span>
           </li>
           <li className="flex items-start gap-2">
-            <Lock className="w-4 h-4 text-slate-500 dark:text-slate-400 mt-0.5 shrink-0" />
+            <ShieldCheck className="w-4 h-4 text-slate-500 dark:text-slate-400 mt-0.5 shrink-0" />
             <span>
               <strong className="font-medium text-gray-900 dark:text-white">Encrypted backups.</strong> Portable
               backup files are password-protected before they leave the device.

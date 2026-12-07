@@ -4,7 +4,6 @@ import {
   Clock,
   ArrowSquareOut,
   Stack,
-  Lock,
   List,
   MagnifyingGlass,
   ShieldCheck,
@@ -133,15 +132,13 @@ export default function LandingPage({ onGetStarted, onSignIn, isLocked = false }
                 </h1>
 
                 <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-                  Save groups of websites into Spaces, protect your workspace with a PIN lock, and
-                  pick up right where you left off.
+                  Save groups of websites into Spaces, and pick up right where you left off.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   {isLocked ? (
                     <Button size="lg" onClick={onSignIn} className="min-h-[44px]">
-                      <Lock className="w-4 h-4" />
-                      Sign in with PIN
+                      Sign in
                     </Button>
                   ) : (
                     <Button size="lg" onClick={onGetStarted} className="min-h-[44px]">
@@ -161,7 +158,7 @@ export default function LandingPage({ onGetStarted, onSignIn, isLocked = false }
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                   <span>
                     {isLocked
-                      ? 'Account lock is enabled on this device. Enter your PIN to sign in.'
+                      ? 'Account lock is enabled on this device. Enter your credentials to sign in.'
                       : 'No tracking. Your workspace stays private on your device.'}
                   </span>
                   {isLocked && (
@@ -170,7 +167,7 @@ export default function LandingPage({ onGetStarted, onSignIn, isLocked = false }
                       onClick={onGetStarted}
                       className="font-medium text-brand-600 dark:text-brand-400 hover:underline"
                     >
-                      Lost your PIN? Get started fresh →
+                      Start fresh →
                     </button>
                   )}
                 </div>
@@ -320,9 +317,9 @@ export default function LandingPage({ onGetStarted, onSignIn, isLocked = false }
               <div className="nb-card p-6 space-y-4">
                 <div className="nb-inset p-3 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <Lock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                    <ShieldCheck className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
                     <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                      Workspace locked
+                      Workspace secured
                     </span>
                   </div>
                   <span className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 shrink-0">
@@ -331,11 +328,10 @@ export default function LandingPage({ onGetStarted, onSignIn, isLocked = false }
                 </div>
                 <div>
                   <h3 className="text-base font-semibold text-slate-950 dark:text-slate-100">
-                    Lock &amp; resume
+                    Secure sign-in
                   </h3>
                   <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Lock your workspace with a PIN and move it between devices with encrypted
-                    backups.
+                    Firebase Email/Password authentication keeps your workspace private across devices.
                   </p>
                 </div>
               </div>
@@ -363,7 +359,7 @@ export default function LandingPage({ onGetStarted, onSignIn, isLocked = false }
               </li>
               <li className="flex items-start gap-2.5">
                 <Check className="w-4 h-4 text-slate-500 dark:text-slate-400 mt-0.5 shrink-0" />
-                <span>Optional PIN / password lock protects access when signed out</span>
+                <span>Firebase Email/Password authentication protects access when signed out</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <Check className="w-4 h-4 text-slate-500 dark:text-slate-400 mt-0.5 shrink-0" />
@@ -386,8 +382,7 @@ export default function LandingPage({ onGetStarted, onSignIn, isLocked = false }
             <div className="flex justify-center">
               {isLocked ? (
                 <Button size="lg" variant="secondary" onClick={onSignIn} className="min-h-[44px]">
-                  <Lock className="w-4 h-4" />
-                  Sign in with PIN
+                  Sign in
                 </Button>
               ) : (
                 <Button size="lg" variant="secondary" onClick={onGetStarted} className="min-h-[44px]">
@@ -474,7 +469,7 @@ export default function LandingPage({ onGetStarted, onSignIn, isLocked = false }
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                 WebSave does not include analytics, telemetry, or tracking pixels. Your sessions and
                 profile settings stay on your device. Transfer them with a password-protected backup
-                file, or enable a PIN lock in Settings.
+                file, or enable authentication in Settings.
               </p>
             )}
             {infoModal === 'terms' && (
@@ -486,9 +481,8 @@ export default function LandingPage({ onGetStarted, onSignIn, isLocked = false }
             )}
             {infoModal === 'help' && (
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                Click Get started to create your first Space and optionally set a PIN or password.
-                When you log out, you return here. If you set a PIN, sign back in with it; otherwise
-                choose Get started to re-enter your workspace.
+                Click Get started to create your first Space and sign up with email and password.
+                When you log out, you return here. Sign back in with your credentials.
               </p>
             )}
             <div className="pt-2 flex justify-end">
