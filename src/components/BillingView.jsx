@@ -9,6 +9,7 @@ import {
 } from '@phosphor-icons/react';
 import { TIERS, hasProAccess } from '../lib/features';
 import { runVerify, runDisconnect } from '../lib/paymentVerify';
+import { pollForPayment } from '../lib/paymentPoll';
 import Button from './ui/Button';
 import Card from './ui/Card';
 import StatusBanner from './ui/StatusBanner';
@@ -111,12 +112,15 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
       intervalMs: POLL_INTERVAL_MS
     };
 
-    pollForPayment(email, subscriptionRef.current?.uid, pollConfig).then(result => {
-      if (!result.success) {
-        setError(result.error);
-        setWaiting(false);
-      }
-    });
+    const pollResult = await pollForPayment(email, subscriptionRef.current?.uid, pollConfig);
+    if (pollResult.cleanup) {
+      // Store cleanup to allow manual stop if needed
+      pollRef.current = pollResult.cleanup;
+    }
+    if (!pollResult.success && pollResult.error) {
+      setError(pollResult.error);
+      setWaiting(false);
+    }
   }, [planId, checkoutHost, notify, onSubscriptionChange, stopPolling]);
 
   const verifyNow = useCallback(() => {
