@@ -120,95 +120,13 @@ app.use('/api', (req, res, next) => {
 });
 
 app.use(express.json({
-  limit: '20mb'
-}));
-
-// Dodo webhook router with raw body parser isolated to this router
-const dodoWebhookRouter = express.Router();
-dodoWebhookRouter.use(express.raw({ type: 'application/json' }));
-dodoWebhookRouter.post('/', async (req, res) => {
-  try {
-    const config = assertDodoConfigured();
-    const signature = req.headers['dodo-signature'] || req.headers['x-dodo-signature'];
-    const payload = req.body?.toString('utf8');
-    if (!payload) {
-      return res.status(400).json({ ok: false, error: 'Missing raw webhook payload' });
+  limit: '20mb',
+  verify: (req, _res, buf) => {
+    if (req.originalUrl?.startsWith('/api/dodo/webhook')) {
+      req.rawBody = buf.toString('utf8');
     }
-    if (!signature) {
-      return res.status(400).json({ ok: false, error: 'Missing Dodo signature header' });
-    }
-    const isValid = verifyWebhookSignature(payload, signature, config.webhookSecret);
-    if (!isValid) {
-      console.warn('[dodo] Invalid webhook signature');
-      return res.status(401).json({ ok: false, error: 'Invalid signature' });
-    }
-    const event = JSON.parse(payload);
-    const eventId = event.id || event.event_id;
-    if (eventId) {
-      const processedKey = `dodo_processed_${eventId}`;
-      if (global[processedKey]) {
-        return res.json({ ok: true, duplicate: true });
-      }
-      global[processedKey] = true;
-      if (Object.keys(global).filter(k => k.startsWith('dodo_processed_')).length > 1000) {
-        for (const k of Object.keys(global)) {
-          if (k.startsWith('dodo_processed_')) delete global[k];
-        }
-      }
-    }
-    if (event.type === 'payment.succeeded' || event.type === 'subscription.created' || event.type === 'subscription.updated') {
-      const subscription = event.data?.subscription || event.data?.payment?.subscription;
-      const email = subscription?.metadata?.email || subscription?.customer?.email;
-      if (subscription && email) {
-        const adminDb = getAdminDb();
-        const usersRef = adminDb.collection('users');
-        const snapshot = await usersRef.where('email', '==', email.toLowerCase()).limit(1).get();
-        if (!snapshot.empty) {
-          const userDoc = snapshot.docs[0];
-          const periodEnd = subscription.current_period_end || subscription.trial_end || null;
-          await userDoc.ref.set({
-            subscriptionStatus: 'active',
-            subscriptionPlanId: subscription.product_id || null,
-            subscriptionCurrentPeriodEnd: periodEnd,
-            dodoSubscriptionId: subscription.id || null,
-            lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
-            updatedAt: admin.firestore.FieldValue.serverTimestamp()
-          }, { merge: true });
-          console.log('[dodo] Activated/Updated Pro for', email, 'subscription', subscription.id);
-        } else {
-          console.warn('[dodo] No user found with email:', email);
-        }
-      } else {
-        console.warn('[dodo] Event missing subscription or email metadata');
-      }
-    } else if (event.type === 'subscription.cancelled' || event.type === 'payment.refunded') {
-      const subscription = event.data?.subscription;
-      const email = subscription?.metadata?.email || subscription?.customer?.email;
-      if (subscription && email) {
-        const adminDb = getAdminDb();
-        const usersRef = adminDb.collection('users');
-        const snapshot = await usersRef.where('email', '==', email.toLowerCase()).limit(1).get();
-        if (!snapshot.empty) {
-          const userDoc = snapshot.docs[0];
-          await userDoc.ref.set({
-            subscriptionStatus: 'cancelled',
-            subscriptionPlanId: null,
-            subscriptionCurrentPeriodEnd: null,
-            dodoSubscriptionId: null,
-            lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
-            updatedAt: admin.firestore.FieldValue.serverTimestamp()
-          }, { merge: true });
-          console.log('[dodo] Cancelled Pro for', email);
-        }
-      }
-    }
-    res.json({ ok: true });
-  } catch (err) {
-    console.error('[dodo] Webhook handling failed:', err.message);
-    res.status(500).json({ ok: false, error: 'Webhook processing failed' });
   }
-});
-app.use('/api/dodo/webhook', dodoWebhookRouter);
+}));
 
 // Health check
 app.get('/api/health', (_req, res) => {
@@ -603,6 +521,90 @@ app.get('/api/dodo/verify/:email', async (req, res) => {
   } catch (err) {
     console.error('[dodo] Verification failed:', err.message);
     res.status(500).json({ ok: false, error: 'Verification failed' });
+  }
+});
+
+// Dodo webhook endpoint for payment.succeeded and other events
+app.post('/api/dodo/webhook', async (req, res) => {
+  try {
+    const config = assertDodoConfigured();
+    const signature = req.headers['dodo-signature'] || req.headers['x-dodo-signature'];
+    const payload = req.rawBody;
+    if (!payload) {
+      return res.status(400).json({ ok: false, error: 'Missing raw webhook payload' });
+    }
+    if (!signature) {
+      return res.status(400).json({ ok: false, error: 'Missing Dodo signature header' });
+    }
+    const isValid = verifyWebhookSignature(payload, signature, config.webhookSecret);
+    if (!isValid) {
+      console.warn('[dodo] Invalid webhook signature');
+      return res.status(401).json({ ok: false, error: 'Invalid signature' });
+    }
+    const event = JSON.parse(payload);
+    const eventId = event.id || event.event_id;
+    if (eventId) {
+      const processedKey = `dodo_processed_${eventId}`;
+      if (global[processedKey]) {
+        return res.json({ ok: true, duplicate: true });
+      }
+      global[processedKey] = true;
+      if (Object.keys(global).filter(k => k.startsWith('dodo_processed_')).length > 1000) {
+        for (const k of Object.keys(global)) {
+          if (k.startsWith('dodo_processed_')) delete global[k];
+        }
+      }
+    }
+    if (event.type === 'payment.succeeded' || event.type === 'subscription.created' || event.type === 'subscription.updated') {
+      const subscription = event.data?.subscription || event.data?.payment?.subscription;
+      const email = subscription?.metadata?.email || subscription?.customer?.email;
+      if (subscription && email) {
+        const adminDb = getAdminDb();
+        const usersRef = adminDb.collection('users');
+        const snapshot = await usersRef.where('email', '==', email.toLowerCase()).limit(1).get();
+        if (!snapshot.empty) {
+          const userDoc = snapshot.docs[0];
+          const periodEnd = subscription.current_period_end || subscription.trial_end || null;
+          await userDoc.ref.set({
+            subscriptionStatus: 'active',
+            subscriptionPlanId: subscription.product_id || null,
+            subscriptionCurrentPeriodEnd: periodEnd,
+            dodoSubscriptionId: subscription.id || null,
+            lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          }, { merge: true });
+          console.log('[dodo] Activated/Updated Pro for', email, 'subscription', subscription.id);
+        } else {
+          console.warn('[dodo] No user found with email:', email);
+        }
+      } else {
+        console.warn('[dodo] Event missing subscription or email metadata');
+      }
+    } else if (event.type === 'subscription.cancelled' || event.type === 'payment.refunded') {
+      const subscription = event.data?.subscription;
+      const email = subscription?.metadata?.email || subscription?.customer?.email;
+      if (subscription && email) {
+        const adminDb = getAdminDb();
+        const usersRef = adminDb.collection('users');
+        const snapshot = await usersRef.where('email', '==', email.toLowerCase()).limit(1).get();
+        if (!snapshot.empty) {
+          const userDoc = snapshot.docs[0];
+          await userDoc.ref.set({
+            subscriptionStatus: 'cancelled',
+            subscriptionPlanId: null,
+            subscriptionCurrentPeriodEnd: null,
+            dodoSubscriptionId: null,
+            lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          }, { merge: true });
+          console.log('[dodo] Cancelled Pro for', email);
+        }
+      }
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[dodo] Webhook handling failed:', err.message);
+    res.status(500).json({ ok: false, error: 'Webhook processing failed' });
   }
 });
 
