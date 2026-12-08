@@ -22,6 +22,7 @@ function getDodoConfig() {
     productId: process.env.DODO_PRODUCT_ID || values.DODO_PRODUCT_ID,
     webhookSecret: process.env.DODO_WEBHOOK_SECRET || values.DODO_WEBHOOK_SECRET,
     checkoutUrl: process.env.DODO_CHECKOUT_URL || values.DODO_CHECKOUT_URL || DODO_CHECKOUT_BASE,
+    returnUrl: process.env.DODO_RETURN_URL || values.DODO_RETURN_URL || 'https://websave.net',
     apiBase: isTestKey ? DODO_API_BASE_TEST : DODO_API_BASE_LIVE
   };
 }
@@ -68,8 +69,7 @@ export async function createCheckoutSession(email, metadata = {}) {
       product_cart: [{ product_id: config.productId, quantity: 1 }],
       customer: { email },
       metadata: { email, ...metadata },
-      success_url: `${config.checkoutUrl}/success?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${config.checkoutUrl}/cancel?session_id={CHECKOUT_SESSION_ID}`
+      return_url: `${config.returnUrl.replace(/\/$/, '')}/?payment=complete`
     })
   });
 
@@ -79,49 +79,63 @@ export async function createCheckoutSession(email, metadata = {}) {
 }
 
 export async function getSubscriptionByEmail(email) {
-  const config = assertDodoConfigured();
-  
+  assertDodoConfigured();
+
   const data = await dodoFetch(`/customers?email=${encodeURIComponent(email)}`);
-  
-  if (!data.customers || data.customers.length === 0) {
+  const customers = data.items || data.customers || [];
+  if (customers.length === 0) {
     return null;
   }
-  
-  const customer = data.customers[0];
-  
-  const subsData = await dodoFetch(`/subscriptions?customer_id=${customer.id}`);
-  
-  if (!subsData.subscriptions || subsData.subscriptions.length === 0) {
+
+  const customer = customers.find((item) => item.email?.toLowerCase() === email.toLowerCase()) || customers[0];
+  const customerId = customer.customer_id || customer.id;
+  if (!customerId) return null;
+  const subsData = await dodoFetch(`/subscriptions?customer_id=${encodeURIComponent(customerId)}`);
+  const subscriptions = subsData.items || subsData.subscriptions || [];
+  if (subscriptions.length === 0) {
     return null;
   }
-  
-  return subsData.subscriptions[0];
+
+  return subscriptions.find((item) => ['active', 'trialing'].includes(item.status))
+    || subscriptions.sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0))[0];
 }
 
 export function verifyWebhookSignature(payload, signature, webhookSecret) {
-  if (
-    typeof payload !== 'string' ||
-    typeof signature !== 'string' ||
-    typeof webhookSecret !== 'string' ||
-    !webhookSecret ||
-    !/^[a-f\d]{64}$/i.test(signature)
-  ) return false;
+  if (!payload || !signature || !webhookSecret || typeof signature !== 'object') return false;
+  const { id, timestamp, value } = signature;
+  if (!id || !timestamp || !value) return false;
 
-  const expectedSignature = createHmac('sha256', webhookSecret)
-    .update(payload, 'utf8')
-    .digest('hex');
+  const timestampSeconds = Number(timestamp);
+  if (!Number.isFinite(timestampSeconds) || Math.abs(Date.now() / 1000 - timestampSeconds) > 300) {
+    return false;
+  }
 
-  return timingSafeEqual(
-    Buffer.from(signature, 'hex'),
-    Buffer.from(expectedSignature, 'hex')
-  );
+  const secretValue = webhookSecret.startsWith('whsec_')
+    ? webhookSecret.slice('whsec_'.length)
+    : webhookSecret;
+  const key = webhookSecret.startsWith('whsec_')
+    ? Buffer.from(secretValue, 'base64')
+    : Buffer.from(secretValue, 'utf8');
+  if (!key.length) return false;
+
+  const expected = createHmac('sha256', key)
+    .update(`${id}.${timestamp}.${payload}`, 'utf8')
+    .digest('base64');
+  const candidates = String(value).split(/\s+/).flatMap((entry) => {
+    const comma = entry.indexOf(',');
+    return comma === -1 ? [entry] : [entry.slice(comma + 1)];
+  });
+  return candidates.some((candidate) => {
+    const actualBuffer = Buffer.from(candidate);
+    const expectedBuffer = Buffer.from(expected);
+    return actualBuffer.length === expectedBuffer.length && timingSafeEqual(actualBuffer, expectedBuffer);
+  });
 }
 
 export async function cancelSubscription(subscriptionId) {
-  const config = assertDodoConfigured();
-  
-  const data = await dodoFetch(`/subscriptions/${subscriptionId}/cancel`, {
-    method: 'POST'
+  const data = await dodoFetch(`/subscriptions/${encodeURIComponent(subscriptionId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ cancel_at_next_billing_date: true })
   });
   
   return data;

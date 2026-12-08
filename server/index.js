@@ -27,22 +27,44 @@ const db = new LocalDatabase(rootDir, envManager.getTypedValues().DB_PATH);
 // write subscription state to Firestore. Credentials come from the
 // FIREBASE_SERVICE_ACCOUNT_JSON env var (raw JSON or base64-encoded JSON).
 let adminDb = null;
-function getAdminDb() {
-  if (adminDb) return adminDb;
-  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+let adminApp = null;
+function getAdminApp() {
+  if (adminApp) return adminApp;
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
   if (!raw) throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is not set');
-  let json = raw;
+  let serviceAccount;
   try {
-    json = Buffer.from(raw, 'base64').toString('utf8');
+    serviceAccount = JSON.parse(raw);
   } catch {
-    // Not base64 — use as-is.
+    serviceAccount = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
   }
-  const serviceAccount = JSON.parse(json);
   if (!admin.apps.length) {
     admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
   }
-  adminDb = admin.firestore();
+  adminApp = admin.app();
+  return adminApp;
+}
+
+function getAdminDb() {
+  if (adminDb) return adminDb;
+  adminDb = admin.firestore(getAdminApp());
   return adminDb;
+}
+
+async function getAuthenticatedUser(req) {
+  const authorization = req.headers.authorization || '';
+  if (!authorization.startsWith('Bearer ')) {
+    const error = new Error('Sign in is required.');
+    error.status = 401;
+    throw error;
+  }
+  try {
+    return await admin.auth(getAdminApp()).verifyIdToken(authorization.slice(7));
+  } catch {
+    const error = new Error('Your sign-in has expired. Please sign in again.');
+    error.status = 401;
+    throw error;
+  }
 }
 
 const app = express();
@@ -98,7 +120,15 @@ app.use('/api', (_req, res, next) => {
 const apiToken = String(envManager.getTypedValues().API_TOKEN || '');
 app.use('/api', (req, res, next) => {
   if (!apiToken) return next();
-  if (req.path === '/health') return next();
+  if (
+    req.path === '/health' ||
+    req.path === '/dodo/config' ||
+    req.path === '/dodo/checkout' ||
+    req.path === '/dodo/verify' ||
+    req.path === '/dodo/cancel' ||
+    req.path === '/dodo/subscription' ||
+    req.path === '/dodo/webhook'
+  ) return next();
   const header = req.headers.authorization || '';
   const presented = header.startsWith('Bearer ') ? header.slice(7) : '';
   // Avoid a direct string comparison for shared secrets. Keep the token length
@@ -120,7 +150,12 @@ app.use('/api', (req, res, next) => {
 });
 
 app.use(express.json({
-  limit: '20mb'
+  limit: '20mb',
+  verify(req, _res, buffer) {
+    if (req.originalUrl.split('?')[0] === '/api/dodo/webhook') {
+      req.rawBody = buffer.toString('utf8');
+    }
+  }
 }));
 
 // Health check
@@ -468,132 +503,195 @@ app.get('/api/dodo/config', (_req, res) => {
 // Create a Dodo checkout session for the current user.
 app.post('/api/dodo/checkout', async (req, res) => {
   try {
-    const { email } = req.body || {};
-    if (!email || typeof email !== 'string') {
-      return res.status(400).json({ ok: false, error: 'Missing email' });
+    const user = await getAuthenticatedUser(req);
+    if (!user.email) {
+      return res.status(400).json({ ok: false, error: 'This account has no email address for billing.' });
     }
-    const session = await createCheckoutSession(email.trim().toLowerCase());
+    const session = await createCheckoutSession(user.email.trim().toLowerCase(), {
+      firebase_uid: user.uid
+    });
     if (!session?.url) {
       return res.status(500).json({ ok: false, error: 'Failed to create checkout session' });
     }
-    res.json({ ok: true, checkoutUrl: session.url, sessionId: session.id });
+    res.json({ ok: true, checkoutUrl: session.url, sessionId: session.session_id || session.id });
   } catch (err) {
-    console.error('[dodo] Checkout creation failed:', err.message);
-    res.status(500).json({ ok: false, error: 'Checkout creation failed' });
+    console.error('[dodo] Checkout creation failed:', err.status || 500, err.message);
+    const status = err.status === 401 ? 401 : 502;
+    const error = err.status === 403
+      ? 'Dodo rejected the server API key (403). Grant it permission to create checkout sessions.'
+      : err.status === 401
+        ? err.message
+        : 'Checkout could not be created. Please try again later.';
+    res.status(status).json({ ok: false, error });
   }
 });
 
-// Manual verification: check if a payment succeeded for the given email.
-app.get('/api/dodo/verify/:email', async (req, res) => {
+// Reconcile the signed-in user's subscription with Dodo.
+app.post('/api/dodo/verify', async (req, res) => {
   try {
-    const email = String(req.params.email || '').toLowerCase();
-    if (!email) return res.status(400).json({ ok: false, error: 'Missing email' });
+    const user = await getAuthenticatedUser(req);
+    const email = String(user.email || '').trim().toLowerCase();
+    if (!email) return res.status(400).json({ ok: false, error: 'This account has no email address for billing.' });
     const subscription = await getSubscriptionByEmail(email);
     if (!subscription) {
       return res.json({ ok: true, active: false });
     }
-    const isActive = subscription.status === 'active' || subscription.status === 'trialing';
-    if (isActive) {
-      // Activate Pro in Firestore
-      const adminDb = getAdminDb();
-      const usersRef = adminDb.collection('users');
-      const snapshot = await usersRef.where('email', '==', email).limit(1).get();
-      if (!snapshot.empty) {
-        const userDoc = snapshot.docs[0];
-        const periodEnd = subscription.current_period_end || subscription.trial_end || null;
-        await userDoc.ref.set({
-          subscriptionStatus: 'active',
-          subscriptionPlanId: subscription.product_id || null,
-          subscriptionCurrentPeriodEnd: periodEnd,
-          dodoSubscriptionId: subscription.id || null,
-          lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
-          updatedAt: admin.firestore.FieldValue.serverTimestamp()
-        }, { merge: true });
-        console.log('[dodo] Activated Pro for', email, 'subscription', subscription.id);
-      }
+    const periodEnd = subscription.next_billing_date || subscription.current_period_end || subscription.trial_end || null;
+    const cancelAtPeriodEnd = subscription.cancel_at_next_billing_date === true;
+    const status = String(subscription.status || '').toLowerCase();
+    const isActive = ['active', 'trialing'].includes(status) || (
+      cancelAtPeriodEnd && periodEnd && Date.parse(periodEnd) > Date.now()
+    );
+    const userRef = getAdminDb().collection('users').doc(user.uid);
+    const userDoc = await userRef.get();
+    if (userDoc.exists) {
+      await userRef.set({
+        subscriptionStatus: isActive ? 'active' : status || 'free',
+        subscriptionPlanId: isActive ? subscription.product_id || null : null,
+        subscriptionCurrentPeriodEnd: periodEnd,
+        dodoSubscriptionId: subscription.subscription_id || subscription.id || null,
+        subscriptionCancelAtPeriodEnd: cancelAtPeriodEnd,
+        lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      console.log('[dodo] Synced subscription for', email, 'as', status || 'unknown');
     }
     res.json({ ok: true, active: isActive });
   } catch (err) {
-    console.error('[dodo] Verification failed:', err.message);
-    res.status(500).json({ ok: false, error: 'Verification failed' });
+    console.error('[dodo] Verification failed:', err.status || 500, err.message);
+    res.status(err.status === 401 ? 401 : 502).json({ ok: false, error: err.status === 401 ? err.message : 'Subscription verification failed.' });
   }
 });
 
-// Dodo webhook endpoint for payment.succeeded and other events
+app.post('/api/dodo/cancel', async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    const userRef = getAdminDb().collection('users').doc(user.uid);
+    const userDoc = await userRef.get();
+    const subscriptionId = userDoc.data()?.dodoSubscriptionId;
+    if (!subscriptionId) {
+      return res.status(404).json({ ok: false, error: 'No Dodo subscription is linked to this account.' });
+    }
+
+    const subscription = await cancelSubscription(subscriptionId);
+    const rawPeriodEnd = subscription?.next_billing_date || userDoc.data()?.subscriptionCurrentPeriodEnd || null;
+    const periodEnd = rawPeriodEnd?.toDate ? rawPeriodEnd.toDate().toISOString() : rawPeriodEnd;
+    await userRef.set({
+      subscriptionStatus: 'active',
+      subscriptionCancelAtPeriodEnd: true,
+      subscriptionCurrentPeriodEnd: periodEnd,
+      lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+    res.json({ ok: true, currentPeriodEnd: periodEnd });
+  } catch (err) {
+    console.error('[dodo] Cancellation failed:', err.status || 500, err.message);
+    res.status(err.status === 401 ? 401 : 502).json({ ok: false, error: err.status === 401 ? err.message : 'Subscription cancellation could not be requested.' });
+  }
+});
+
+// Dodo webhook endpoint for subscription lifecycle events.
 app.post('/api/dodo/webhook', async (req, res) => {
   try {
     const config = assertDodoConfigured();
-    const signature = req.headers['dodo-signature'] || req.headers['x-dodo-signature'];
+    const webhookId = req.headers['webhook-id'];
+    const webhookTimestamp = req.headers['webhook-timestamp'];
+    const signature = req.headers['webhook-signature'];
     const payload = req.rawBody;
     if (!payload) {
       return res.status(400).json({ ok: false, error: 'Missing raw webhook payload' });
     }
-    if (!signature) {
-      return res.status(400).json({ ok: false, error: 'Missing Dodo signature header' });
+    if (!webhookId || !webhookTimestamp || !signature) {
+      return res.status(400).json({ ok: false, error: 'Missing Standard Webhooks signature headers' });
     }
-    const isValid = verifyWebhookSignature(payload, signature, config.webhookSecret);
+    const isValid = verifyWebhookSignature(payload, {
+      id: webhookId,
+      timestamp: webhookTimestamp,
+      value: signature
+    }, config.webhookSecret);
     if (!isValid) {
       console.warn('[dodo] Invalid webhook signature');
       return res.status(401).json({ ok: false, error: 'Invalid signature' });
     }
     const event = JSON.parse(payload);
-    const eventId = event.id || event.event_id;
+    const eventId = webhookId || event.id || event.event_id;
+    const eventRef = getAdminDb().collection('_dodo_webhook_events')
+      .doc(Buffer.from(String(eventId)).toString('base64url'));
     if (eventId) {
-      const processedKey = `dodo_processed_${eventId}`;
-      if (global[processedKey]) {
+      if ((await eventRef.get()).exists) {
         return res.json({ ok: true, duplicate: true });
       }
-      global[processedKey] = true;
-      if (Object.keys(global).filter(k => k.startsWith('dodo_processed_')).length > 1000) {
-        for (const k of Object.keys(global)) {
-          if (k.startsWith('dodo_processed_')) delete global[k];
-        }
-      }
     }
-    if (event.type === 'payment.succeeded' || event.type === 'subscription.created' || event.type === 'subscription.updated') {
-      const subscription = event.data?.subscription || event.data?.payment?.subscription;
-      const email = subscription?.metadata?.email || subscription?.customer?.email;
-      if (subscription && email) {
-        const adminDb = getAdminDb();
-        const usersRef = adminDb.collection('users');
-        const snapshot = await usersRef.where('email', '==', email.toLowerCase()).limit(1).get();
-        if (!snapshot.empty) {
-          const userDoc = snapshot.docs[0];
-          const periodEnd = subscription.current_period_end || subscription.trial_end || null;
-          await userDoc.ref.set({
-            subscriptionStatus: 'active',
-            subscriptionPlanId: subscription.product_id || null,
-            subscriptionCurrentPeriodEnd: periodEnd,
-            dodoSubscriptionId: subscription.id || null,
+
+    const subscriptionEvents = new Set([
+      'subscription.active',
+      'subscription.renewed',
+      'subscription.updated',
+      'subscription.plan_changed',
+      'subscription.cancelled',
+      'subscription.expired',
+      'subscription.on_hold',
+      'subscription.failed'
+    ]);
+    if (subscriptionEvents.has(event.type)) {
+      const subscription = event.data;
+      const email = String(subscription?.metadata?.email || subscription?.customer?.email || '').trim().toLowerCase();
+      const uid = String(subscription?.metadata?.firebase_uid || '');
+      if (subscription && (uid || email)) {
+        const users = getAdminDb().collection('users');
+        let userRef = uid ? users.doc(uid) : null;
+        if (userRef && !(await userRef.get()).exists && email) userRef = null;
+        if (!userRef && email) {
+          const snapshot = await users.where('email', '==', email).limit(1).get();
+          if (!snapshot.empty) userRef = snapshot.docs[0].ref;
+        }
+        if (userRef) {
+          const scheduledCancellation = subscription.cancel_at_next_billing_date === true;
+          const reportedStatus = String(subscription.status || '').toLowerCase();
+          const fallbackStatus = {
+            'subscription.active': 'active',
+            'subscription.renewed': 'active',
+            'subscription.updated': 'active',
+            'subscription.plan_changed': 'active',
+            'subscription.cancelled': 'cancelled',
+            'subscription.expired': 'expired',
+            'subscription.on_hold': 'on_hold',
+            'subscription.failed': 'failed'
+          }[event.type];
+          const status = scheduledCancellation && event.type === 'subscription.cancelled'
+            ? 'active'
+            : reportedStatus || fallbackStatus;
+          const endDate = subscription.next_billing_date || null;
+          const active = ['active', 'trialing'].includes(status);
+          await userRef.set({
+            subscriptionStatus: active ? 'active' : status,
+            subscriptionPlanId: active ? subscription.product_id || null : null,
+            subscriptionCurrentPeriodEnd: endDate,
+            subscriptionCancelAtPeriodEnd: scheduledCancellation,
+            dodoSubscriptionId: subscription.subscription_id || null,
             lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
             updatedAt: admin.firestore.FieldValue.serverTimestamp()
           }, { merge: true });
-          console.log('[dodo] Activated/Updated Pro for', email, 'subscription', subscription.id);
+          console.log('[dodo] Synced subscription', subscription.subscription_id, 'as', status);
         } else {
-          console.warn('[dodo] No user found with email:', email);
+          console.warn('[dodo] No user found for subscription event', subscription.subscription_id || '');
         }
       } else {
-        console.warn('[dodo] Event missing subscription or email metadata');
+        console.warn('[dodo] Subscription event missing customer identity');
       }
-    } else if (event.type === 'subscription.cancelled' || event.type === 'payment.refunded') {
-      const subscription = event.data?.subscription;
-      const email = subscription?.metadata?.email || subscription?.customer?.email;
-      if (subscription && email) {
-        const adminDb = getAdminDb();
-        const usersRef = adminDb.collection('users');
-        const snapshot = await usersRef.where('email', '==', email.toLowerCase()).limit(1).get();
-        if (!snapshot.empty) {
-          const userDoc = snapshot.docs[0];
-          await userDoc.ref.set({
-            subscriptionStatus: 'cancelled',
-            subscriptionPlanId: null,
-            subscriptionCurrentPeriodEnd: null,
-            dodoSubscriptionId: null,
-            lastVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
-            updatedAt: admin.firestore.FieldValue.serverTimestamp()
-          }, { merge: true });
-          console.log('[dodo] Cancelled Pro for', email);
+    }
+    if (eventId) {
+      try {
+        await eventRef.create({
+          eventId: String(eventId),
+          eventType: String(event.type || ''),
+          processedAt: admin.firestore.FieldValue.serverTimestamp()
+        });
+      } catch (error) {
+        if (error.code === 6 || error.code === 'already-exists') {
+          return res.json({ ok: true, duplicate: true });
         }
+        throw error;
       }
     }
     res.json({ ok: true });
@@ -606,15 +704,25 @@ app.post('/api/dodo/webhook', async (req, res) => {
 // Get current user's subscription status
 app.get('/api/dodo/subscription', async (req, res) => {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
-      return res.status(401).json({ ok: false, error: 'Missing authorization' });
-    }
-    // For now, return a placeholder - the frontend will use the subscription from context
-    res.json({ ok: true, hasActiveSubscription: false });
+    const user = await getAuthenticatedUser(req);
+    const snapshot = await getAdminDb().collection('users').doc(user.uid).get();
+    const profile = snapshot.data() || {};
+    const periodEnd = profile.subscriptionCurrentPeriodEnd?.toDate
+      ? profile.subscriptionCurrentPeriodEnd.toDate()
+      : new Date(profile.subscriptionCurrentPeriodEnd || 0);
+    const hasActiveSubscription = profile.subscriptionStatus === 'active' && (
+      !profile.subscriptionCurrentPeriodEnd || periodEnd.getTime() > Date.now()
+    );
+    res.json({
+      ok: true,
+      hasActiveSubscription,
+      status: profile.subscriptionStatus || 'free',
+      currentPeriodEnd: profile.subscriptionCurrentPeriodEnd || null,
+      cancelAtPeriodEnd: profile.subscriptionCancelAtPeriodEnd === true
+    });
   } catch (err) {
     console.error('[dodo] Subscription check error:', err.message);
-    res.status(500).json({ ok: false, error: 'Subscription check failed' });
+    res.status(err.status === 401 ? 401 : 502).json({ ok: false, error: err.status === 401 ? err.message : 'Subscription check failed' });
   }
 });
 

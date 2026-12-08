@@ -49,7 +49,9 @@ export function SubscriptionProvider({ children }) {
           prev.uid === userDoc.uid &&
           prev.isPro === isPro &&
           prev.subscriptionStatus === userDoc.subscriptionStatus &&
-          prev.subscriptionCurrentPeriodEnd === userDoc.subscriptionCurrentPeriodEnd
+          prev.subscriptionCurrentPeriodEnd === userDoc.subscriptionCurrentPeriodEnd &&
+          prev.subscriptionCancelAtPeriodEnd === userDoc.subscriptionCancelAtPeriodEnd &&
+          prev.dodoSubscriptionId === userDoc.dodoSubscriptionId
         ) {
           return prev;
         }

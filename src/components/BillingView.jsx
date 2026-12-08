@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowSquareOut,
@@ -7,22 +7,24 @@ import {
   CreditCard,
   WarningCircle
 } from '@phosphor-icons/react';
-import { TIERS, hasProAccess } from '../lib/features';
+import { TIERS } from '../lib/features';
 import Button from './ui/Button';
 import Card from './ui/Card';
 import StatusBanner from './ui/StatusBanner';
+import { getFirebaseAuth } from '../lib/firebase';
+
+async function getAuthHeaders() {
+  const user = getFirebaseAuth().currentUser;
+  if (!user) throw new Error('You must be signed in. Please sign in again.');
+  return { Authorization: `Bearer ${await user.getIdToken()}` };
+}
 
 export default function BillingView({ onBack, onShowToast, subscription, onSubscriptionChange }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const subscriptionRef = useRef(subscription);
-
-  useEffect(() => {
-    subscriptionRef.current = subscription;
-  }, [subscription]);
-
-  const email = subscriptionRef.current?.email;
-  const isPro = subscriptionRef.current?.isPro === true;
+  subscriptionRef.current = subscription;
+  const isPro = subscription?.isPro === true;
 
   const notify = (type, text) => {
     if (onShowToast) onShowToast(type, text);
@@ -39,22 +41,20 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
     try {
       const res = await fetch('/api/dodo/checkout', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: sub.email })
+        headers: { ...(await getAuthHeaders()), 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
       });
-      const data = await res.json();
-      if (data?.ok && data.checkoutUrl) {
-        window.open(data.checkoutUrl, '_blank', 'noopener,noreferrer');
-        notify('info', 'Redirecting to checkout...');
-      } else {
-        setError(data?.error || 'Failed to create checkout session');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data.checkoutUrl) {
+        throw new Error(data?.error || 'Failed to create checkout session');
       }
+      window.location.assign(data.checkoutUrl);
     } catch (err) {
       setError(err?.message || 'Checkout failed');
     } finally {
       setLoading(false);
     }
-  }, [notify, onSubscriptionChange]);
+  }, []);
 
   const verifyNow = useCallback(async () => {
     const sub = subscriptionRef.current;
@@ -62,8 +62,12 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`/api/dodo/verify/${encodeURIComponent(sub.email)}`);
-      const data = await res.json();
+      const res = await fetch('/api/dodo/verify', {
+        method: 'POST',
+        headers: await getAuthHeaders()
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'Verification failed');
       if (data?.ok && data.active) {
         setLoading(false);
         import('../lib/userStore').then(({ getUser, isSubscriptionActive }) =>
@@ -87,26 +91,31 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
     }
   }, [notify, onSubscriptionChange]);
 
-  const handleDisconnect = useCallback(() => {
+  const handleDisconnect = useCallback(async () => {
     const sub = subscriptionRef.current;
     if (!window.confirm('Cancel your subscription? You will lose Pro access at the end of the billing period.')) return;
     setLoading(true);
     setError('');
-    import('../lib/userStore').then(({ updateSubscriptionStatus }) => {
-      const sub = subscriptionRef.current;
-      if (sub?.uid) {
-        return updateSubscriptionStatus(sub.uid, 'free');
-      }
-    }).then(() => {
-      onSubscriptionChange?.(null);
-      notify('success', 'Subscription cancelled');
-    })
-    .catch(err => {
+    try {
+      const res = await fetch('/api/dodo/cancel', {
+        method: 'POST',
+        headers: await getAuthHeaders()
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to cancel subscription');
+      const next = {
+        ...sub,
+        subscriptionStatus: 'active',
+        subscriptionCancelAtPeriodEnd: true,
+        subscriptionCurrentPeriodEnd: data.currentPeriodEnd || sub.subscriptionCurrentPeriodEnd
+      };
+      onSubscriptionChange?.(next);
+      notify('success', 'Cancellation scheduled. Pro access remains through the current billing period.');
+    } catch (err) {
       setError(err?.message || 'Failed to cancel subscription');
-    })
-    .finally(() => {
+    } finally {
       setLoading(false);
-    });
+    }
   }, [notify, onSubscriptionChange]);
 
   const renderTierCards = () => (
@@ -233,7 +242,7 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
         </div>
         {sub?.subscriptionCurrentPeriodEnd && (
           <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/50 rounded-lg">
-            <span>Renews</span>
+            <span>{sub?.subscriptionCancelAtPeriodEnd ? 'Access through' : 'Renews'}</span>
             <span className="font-medium">
               {new Date(sub.subscriptionCurrentPeriodEnd).toLocaleDateString()}
             </span>
@@ -246,8 +255,8 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
       <Button variant="secondary" onClick={verifyNow} disabled={loading} className="w-full">
         Verify Payment
       </Button>
-      <Button variant="danger" onClick={handleDisconnect} disabled={loading} className="w-full">
-        Cancel Subscription
+      <Button variant="danger" onClick={handleDisconnect} disabled={loading || sub?.subscriptionCancelAtPeriodEnd} className="w-full">
+        {sub?.subscriptionCancelAtPeriodEnd ? 'Cancellation Scheduled' : 'Cancel Subscription'}
       </Button>
     </Card>
     );
@@ -266,7 +275,7 @@ export default function BillingView({ onBack, onShowToast, subscription, onSubsc
         </div>
       </div>
 
-      {subscriptionRef.current?.isPro ? renderProActive() : renderWelcome()}
+      {isPro ? renderProActive() : renderWelcome()}
     </div>
   );
 }

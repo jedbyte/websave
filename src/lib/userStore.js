@@ -54,7 +54,7 @@ export function isSubscriptionActive(user) {
     const endDate = user.subscriptionCurrentPeriodEnd.toDate
       ? user.subscriptionCurrentPeriodEnd.toDate()
       : new Date(user.subscriptionCurrentPeriodEnd);
-    if (endDate < new Date()) return false;
+    if (!Number.isFinite(endDate.getTime()) || endDate <= new Date()) return false;
   }
   return true;
 }

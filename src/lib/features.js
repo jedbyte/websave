@@ -46,14 +46,15 @@ export const TIERS = {
 
 export function isProUser(subscription) {
   if (!subscription) return false;
-  // The client caches an explicit isPro flag alongside the raw subscription.
-  if (subscription.isPro === true) return true;
+  // Keep compatibility with older locally cached plans that had only isPro,
+  // but never let that cache override an explicit subscription status/expiry.
+  if (subscription.isPro === true && !subscription.subscriptionStatus) return true;
   if (subscription.subscriptionStatus !== 'active') return false;
   if (subscription.subscriptionCurrentPeriodEnd) {
     const endDate = subscription.subscriptionCurrentPeriodEnd.toDate
       ? subscription.subscriptionCurrentPeriodEnd.toDate()
       : new Date(subscription.subscriptionCurrentPeriodEnd);
-    if (endDate < new Date()) return false;
+    if (!Number.isFinite(endDate.getTime()) || endDate <= new Date()) return false;
   }
   return true;
 }

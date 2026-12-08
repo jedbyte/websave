@@ -27,5 +27,7 @@ services:
         sync: false
       - key: DODO_CHECKOUT_URL
         value: https://pay.dodopayments.com
+      - key: DODO_RETURN_URL
+        value: https://websave.net
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
