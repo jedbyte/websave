@@ -119,14 +119,19 @@ app.use('/api', (req, res, next) => {
   return res.status(403).json({ ok: false, error: 'Cross-origin request rejected' });
 });
 
+// Capture raw body for webhook signature verification (before express.json consumes stream)
+app.use('/api/dodo/webhook', (req, res, next) => {
+  let data = '';
+  req.setEncoding('utf8');
+  req.on('data', chunk => { data += chunk; });
+  req.on('end', () => {
+    req.rawBody = data;
+    next();
+  });
+});
+
 app.use(express.json({
-  limit: '20mb',
-  verify: (req, _res, buf) => {
-    // Store raw body for webhook signature verification
-    if (req.originalUrl?.startsWith('/api/dodo/webhook')) {
-      req.rawBody = buf.toString('utf8');
-    }
-  }
+  limit: '20mb'
 }));
 
 // Health check
