@@ -120,7 +120,7 @@ export function parseBulkUrls(text, enableFavicons = false, deduplicate = true) 
 // falls back to a localStorage-backed store otherwise.
 
 const LOCAL_DB_KEY = 'websave_local_db_v1';
-const API_TIMEOUT_MS = 4000;
+const API_TIMEOUT_MS = 15000;
 
 // null = unknown, true = the local API is reachable, false = local-only mode.
 // Once a request fails (e.g. static hosting returns 405), we stop attempting the
