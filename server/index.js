@@ -120,18 +120,14 @@ app.use('/api', (req, res, next) => {
 });
 
 app.use(express.json({
-  limit: '20mb'
-}));
-
-// Capture raw body for webhook signature verification (must be before express.json for webhook route)
-app.use('/api/dodo/webhook', express.raw({ type: 'application/json' }));
-app.use('/api/dodo/webhook', (req, res, next) => {
-  // Raw body already parsed by express.raw, make it available as string
-  if (req.body && Buffer.isBuffer(req.body)) {
-    req.rawBody = req.body.toString('utf8');
+  limit: '20mb',
+  verify: (req, _res, buf) => {
+    // Store raw body for webhook signature verification
+    if (req.originalUrl?.startsWith('/api/dodo/webhook')) {
+      req.rawBody = buf.toString('utf8');
+    }
   }
-  next();
-});
+}));
 
 // Health check
 app.get('/api/health', (_req, res) => {
