@@ -9,16 +9,20 @@ const rootDir = path.resolve(__dirname, '..');
 
 const envManager = new EnvManager(rootDir);
 
-const DODO_API_BASE = 'https://api.dodopayments.com';
+const DODO_API_BASE_TEST = 'https://test.dodopayments.com';
+const DODO_API_BASE_LIVE = 'https://live.dodopayments.com';
 const DODO_CHECKOUT_BASE = 'https://pay.dodopayments.com';
 
 function getDodoConfig() {
   const { values } = envManager.getPayload();
+  const apiKey = process.env.DODO_API_KEY || values.DODO_API_KEY;
+  const isTestKey = apiKey?.startsWith('dodo_test_');
   return {
-    apiKey: process.env.DODO_API_KEY || values.DODO_API_KEY,
+    apiKey,
     productId: process.env.DODO_PRODUCT_ID || values.DODO_PRODUCT_ID,
     webhookSecret: process.env.DODO_WEBHOOK_SECRET || values.DODO_WEBHOOK_SECRET,
-    checkoutUrl: process.env.DODO_CHECKOUT_URL || values.DODO_CHECKOUT_URL || DODO_CHECKOUT_BASE
+    checkoutUrl: process.env.DODO_CHECKOUT_URL || values.DODO_CHECKOUT_URL || DODO_CHECKOUT_BASE,
+    apiBase: isTestKey ? DODO_API_BASE_TEST : DODO_API_BASE_LIVE
   };
 }
 
@@ -32,7 +36,7 @@ function assertDodoConfigured() {
 
 async function dodoFetch(endpoint, options = {}) {
   const config = assertDodoConfigured();
-  const url = `${DODO_API_BASE}${endpoint}`;
+  const url = `${config.apiBase}${endpoint}`;
 
   const response = await fetch(url, {
     ...options,
