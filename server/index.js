@@ -120,7 +120,13 @@ app.use('/api', (req, res, next) => {
 });
 
 app.use(express.json({
-  limit: '20mb'
+  limit: '20mb',
+  verify: (req, _res, buf) => {
+    // Store raw body for webhook signature verification
+    if (req.originalUrl?.startsWith('/api/dodo/webhook')) {
+      req.rawBody = Buffer.from(buf);
+    }
+  }
 }));
 
 // Health check
@@ -520,7 +526,7 @@ app.get('/api/dodo/verify/:email', async (req, res) => {
 });
 
 // Dodo webhook endpoint for payment.succeeded and other events
-app.post('/api/dodo/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
+app.post('/api/dodo/webhook', async (req, res) => {
   try {
     const config = assertDodoConfigured();
     const signature = req.headers['dodo-signature'] || req.headers['x-dodo-signature'];
