@@ -44,6 +44,8 @@ async function dodoFetch(endpoint, options = {}) {
     headers: {
       'Authorization': `Bearer ${config.apiKey}`,
       'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'User-Agent': 'WebSave-API/1.0 (+https://websave.net)',
       ...(options.headers || {})
     }
   });
@@ -61,7 +63,17 @@ async function dodoFetch(endpoint, options = {}) {
     const error = new Error(typeof message === 'string' ? message : `Dodo Payments API error: ${response.status}`);
     error.status = response.status;
     error.source = 'dodo';
-    error.code = data.code || data.error_code || null;
+    error.edge = {
+      server: response.headers.get('server'),
+      cfRay: response.headers.get('cf-ray'),
+      cfMitigated: response.headers.get('cf-mitigated'),
+      contentType: response.headers.get('content-type')
+    };
+    const isHtmlForbidden = response.status === 403 && error.edge.contentType?.includes('text/html');
+    error.code = isHtmlForbidden ? 'DODO_EDGE_FORBIDDEN' : data.code || data.error_code || null;
+    if (isHtmlForbidden) {
+      error.message = 'Dodo edge returned an HTML 403 before the API returned a JSON response.';
+    }
     error.data = data;
     throw error;
   }

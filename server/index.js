@@ -515,11 +515,13 @@ app.post('/api/dodo/checkout', async (req, res) => {
     }
     res.json({ ok: true, checkoutUrl: session.url, sessionId: session.session_id || session.id });
   } catch (err) {
-    console.error('[dodo] Checkout creation failed:', err.status || 500, err.code || '', err.message);
+    console.error('[dodo] Checkout creation failed:', err.status || 500, err.code || '', err.message, err.edge || '');
     const status = err.source === 'dodo'
       ? err.status === 401 || err.status === 403 ? err.status : 502
       : err.status === 401 ? 401 : 502;
-    const error = err.source === 'dodo' && err.status === 403
+    const error = err.code === 'DODO_EDGE_FORBIDDEN'
+      ? `Dodo's edge blocked the API request before permission checks.${err.edge?.cfRay ? ` Trace ID: ${err.edge.cfRay}.` : ''} Retry once; if it persists, send that trace ID to Dodo support.`
+      : err.source === 'dodo' && err.status === 403
       ? 'Dodo denied checkout creation (403). Update the server API key permissions to allow creating checkout sessions.'
       : err.source === 'dodo' && err.status === 401
         ? 'Dodo rejected the server API key (401). Check that its test/live mode matches the product and server configuration.'
