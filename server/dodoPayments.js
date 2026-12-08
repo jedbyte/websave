@@ -65,7 +65,7 @@ export async function createCheckoutSession(email, metadata = {}) {
   const data = await dodoFetch('/checkout-sessions', {
     method: 'POST',
     body: JSON.stringify({
-      product_id: config.productId,
+      product_cart: [{ product_id: config.productId, quantity: 1 }],
       customer: { email },
       metadata: { email, ...metadata },
       success_url: `${config.checkoutUrl}/success?session_id={CHECKOUT_SESSION_ID}`,
@@ -73,7 +73,9 @@ export async function createCheckoutSession(email, metadata = {}) {
     })
   });
 
-  return data;
+  // Dodo's checkout session response uses checkout_url, while the frontend
+  // route consumes the normalized `url` property.
+  return { ...data, url: data.checkout_url || data.url };
 }
 
 export async function getSubscriptionByEmail(email) {
