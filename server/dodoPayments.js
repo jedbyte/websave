@@ -48,11 +48,20 @@ async function dodoFetch(endpoint, options = {}) {
     }
   });
 
-  const data = await response.json().catch(() => ({}));
+  const responseText = await response.text();
+  let data = {};
+  try {
+    data = responseText ? JSON.parse(responseText) : {};
+  } catch {
+    data = { message: responseText.slice(0, 300) };
+  }
 
   if (!response.ok) {
-    const error = new Error(data.message || `Dodo Payments API error: ${response.status}`);
+    const message = data.message || data.error?.message || data.error || data.detail || `Dodo Payments API error: ${response.status}`;
+    const error = new Error(typeof message === 'string' ? message : `Dodo Payments API error: ${response.status}`);
     error.status = response.status;
+    error.source = 'dodo';
+    error.code = data.code || data.error_code || null;
     error.data = data;
     throw error;
   }

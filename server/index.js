@@ -515,13 +515,17 @@ app.post('/api/dodo/checkout', async (req, res) => {
     }
     res.json({ ok: true, checkoutUrl: session.url, sessionId: session.session_id || session.id });
   } catch (err) {
-    console.error('[dodo] Checkout creation failed:', err.status || 500, err.message);
-    const status = err.status === 401 ? 401 : 502;
-    const error = err.status === 403
-      ? 'Dodo rejected the server API key (403). Grant it permission to create checkout sessions.'
-      : err.status === 401
-        ? err.message
-        : 'Checkout could not be created. Please try again later.';
+    console.error('[dodo] Checkout creation failed:', err.status || 500, err.code || '', err.message);
+    const status = err.source === 'dodo'
+      ? err.status === 401 || err.status === 403 ? err.status : 502
+      : err.status === 401 ? 401 : 502;
+    const error = err.source === 'dodo' && err.status === 403
+      ? 'Dodo denied checkout creation (403). Update the server API key permissions to allow creating checkout sessions.'
+      : err.source === 'dodo' && err.status === 401
+        ? 'Dodo rejected the server API key (401). Check that its test/live mode matches the product and server configuration.'
+        : err.status === 401
+          ? err.message
+          : 'Checkout could not be created. Please try again later.';
     res.status(status).json({ ok: false, error });
   }
 });
